@@ -28,6 +28,7 @@ Skips rather than fails when Docker is absent, so a contributor without a
 container runtime still gets a useful result from the rest of the suite.
 """
 
+import os
 import sys
 import tempfile
 import time
@@ -248,7 +249,11 @@ def screen_ranks_known_binders_first():
         # value is that one bad input does not end the run.
         ligands.append(("deliberately broken", "this-is-not-a-smiles"))
 
-        result = screen.screen(text, ligands, exhaustiveness=8)
+        # Sampling depth is tunable so a two-core CI runner can finish.
+        # It changes how hard Vina searches, not whether the pipeline is
+        # wired correctly, which is all this test claims.
+        depth = int(os.environ.get("ASILI_EXHAUSTIVENESS", "8"))
+        result = screen.screen(text, ligands, exhaustiveness=depth)
         if not result.get("ran"):
             raise SkipTest(result.get("reason", "screen did not run"))
 

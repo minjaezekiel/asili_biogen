@@ -1354,6 +1354,10 @@ def test_writes_survive_closing_the_connection():
         assert assertions[0]["evidence"] == "E1"
         assert assertions[0]["value"] == 2.0
         assert store.get_entity(reopened, "compound", "ciprofloxacin") is not None
+        # Windows will not delete a file SQLite still holds, so the
+        # temporary directory cannot be cleaned up and the test fails
+        # there and only there. Close it.
+        reopened.close()
 
 
 def test_a_written_report_is_stored_and_addressable():
@@ -1401,6 +1405,7 @@ def test_a_written_report_is_stored_and_addressable():
         # Self-contained: a report that fetches a font or a script is one
         # that breaks offline, which is where this node is meant to work.
         assert 'src="http' not in text and 'href="http' not in text
+        reopened.close()  # Windows cannot delete a file SQLite still holds
 
 
 def test_charts_are_well_formed_xml_and_self_contained():
