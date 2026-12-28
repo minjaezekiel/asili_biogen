@@ -88,7 +88,7 @@ with a real scientist.
 
 ## What exists today
 
-23 tools, generated from one catalogue in `asili/services.py`.
+24 tools, generated from one catalogue in `asili/services.py`.
 Adding a function there exposes it over MCP, the web API and the local-model
 agent at once — the schemas come from the signature, so the faces cannot
 drift apart.
@@ -99,7 +99,23 @@ drift apart.
 | analyse | `assay_plan` · `binding_site` · `compare_compounds` · `compound_properties` · `extraction_plan` · `fit_curve` · `ingest_plate` · `interaction_check` · `measure_enrichment` · `node_hit_rate` · `production_estimate` · `sustainability` |
 | design | `derivatise` |
 | simulate | `dock_compound` · `screen_library` |
-| record | `record_result` |
+| record | `record_result` · `write_report` |
+
+### Delivering a finished document
+
+`write_report` is the export path for an agent-driven campaign, and the
+reason the `record` tier is not read-only. A model runs the analysis tools,
+decides what the findings are, and calls it with its own prose plus whichever
+figures it wants — `dose_response`, `ranking`, `roc`, `plate`. The result is
+self-contained HTML with inline SVG charts, stored by content hash, with a
+path and a URL returned. PDF is the browser's own print-to-PDF; see
+`asili/report.py` for why no PDF library ships.
+
+Two behaviours matter for an agent in particular. A section it cannot render
+comes back in `unknown_sections` rather than disappearing, because a model
+cannot see that its figure was dropped. And a dose–response figure omits the
+IC50 marker when the fit was extrapolated, so a model cannot produce a chart
+that contradicts the caveat in its own caption.
 
 **`record` is a tier of its own, and deliberately so.** Every other tool
 emits a prediction at tier `C` or reads what is already stored.

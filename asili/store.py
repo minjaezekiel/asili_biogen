@@ -149,6 +149,9 @@ def connect(path: Path | str | None = None) -> sqlite3.Connection:
     Cheap -- microseconds. Open one per request or per thread rather than
     sharing one, because SQLite objects cannot cross threads.
 
+    Opened in autocommit mode, so a write is durable the moment it
+    returns. See the comment below for why that is not negotiable.
+
     Args:
         path: database file, or ":memory:" for a throwaway. None uses
             default_path().
@@ -156,7 +159,23 @@ def connect(path: Path | str | None = None) -> sqlite3.Connection:
     """
     p = Path(path) if path else default_path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(p)
+    # isolation_level=None is autocommit, and it is not a convenience.
+    # Python's sqlite3 default opens an implicit transaction on the first
+    # write and commits only when asked, so every write path had to
+    # remember con.commit(). Two did not: a bench result ingested at tier
+    # E1 and a written report both reported success and were gone on the
+    # next open. Losing a prediction is an annoyance; losing a lab's
+    # measurement is losing something nobody can recompute.
+    #
+    # Autocommit also matches what this project already says it wants:
+    # finish_run's docstring states that "a failed run keeps whatever
+    # assertions it already wrote", because a screen that dies at compound
+    # 900 of 1000 has still learned 900 things. That is exactly autocommit
+    # semantics, previously written down and not implemented.
+    #
+    # Callers needing a real transaction use `with con:` or explicit
+    # BEGIN/COMMIT, which still work.
+    con = sqlite3.connect(p, isolation_level=None)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")
     return con

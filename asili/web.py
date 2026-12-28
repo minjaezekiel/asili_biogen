@@ -66,6 +66,8 @@ dd{margin:0;}
 footer{max-width:46rem;margin:4rem auto 0;color:var(--mute);font-size:.82rem;
        border-top:1px solid var(--rule);padding-top:1rem;}
 a{color:var(--accent);}
+.rep-h { font-size:1rem; margin:2.4rem 0 .4rem; font-weight:600; }
+#reports code { font:.85em ui-monospace,SFMono-Regular,Menlo,monospace; }
 </style></head><body>
 <header>
   <h1>Asili Biogen</h1>
@@ -82,6 +84,12 @@ a{color:var(--accent);}
     <b onclick="go('Prunus africana')">Prunus africana</b> ·
     <b onclick="go('Sutherlandia frutescens')">Sutherlandia frutescens</b></p>
   <div id="out"></div>
+  <section id="reports" hidden>
+    <h2 class="rep-h">Saved reports</h2>
+    <p class="spin">Written by an agent through <code>write_report</code>.
+      Open one, then use your browser's Print to save it as a PDF.</p>
+    <div id="replist"></div>
+  </section>
 </main>
 <footer>
   Every claim carries an evidence tier. <span class="tier C">C</span> means a
@@ -92,6 +100,24 @@ a{color:var(--accent);}
 <script>
 const out = document.getElementById('out');
 const q = document.getElementById('q');
+
+// Saved reports, loaded once on open. Hidden entirely when there are
+// none: an empty panel labelled "Saved reports" tells a first-time user
+// the feature is broken rather than unused.
+async function loadReports() {
+  try {
+    const list = await (await fetch('/api/reports')).json();
+    if (!list.length) return;
+    document.getElementById('replist').innerHTML = list.map(r =>
+      `<div class="card" onclick="window.open('${esc(r.url)}')">
+         <h3>${esc(r.title)}</h3>
+         <p>${esc(r.author)} &middot; ${esc(r.sha256.slice(0, 12))}
+            &middot; click to open, then Print to save as PDF</p>
+       </div>`).join('');
+    document.getElementById('reports').hidden = false;
+  } catch (e) { /* a node with no reports is not an error */ }
+}
+loadReports();
 q.addEventListener('keydown', e => { if (e.key === 'Enter') search(); });
 
 async function call(tool, args) {
@@ -169,6 +195,8 @@ class Handler(BaseHTTPRequestHandler):
         GET  /                 the page
         GET  /api/tools        the catalogue, for debugging and clients
         GET  /report/<species> a printable dossier
+        GET  /report/blob/<sha256> a report written by write_report
+        GET  /api/reports      past reports, newest first
         POST /api/call         {"tool": name, "args": {...}} -> JSON
 
     Deliberately bound to 127.0.0.1 by serve(): this is a personal research
@@ -204,12 +232,39 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path == "/":
             return self._send(PAGE.encode(), "text/html; charset=utf-8")
+        # Past reports, newest first, so the UI can offer them without
+        # anyone pasting a hash.
+        if path == "/api/reports":
+            rows = store.entities(self._con(), "report")
+            listing = [
+                {
+                    "sha256": r["ref"],
+                    "url": f"/report/blob/{r['ref']}",
+                    "title": r["props"].get("title", "untitled"),
+                    "author": r["props"].get("author", ""),
+                }
+                for r in rows
+            ]
+            return self._send(json.dumps(listing[::-1]).encode(), "application/json")
         if path == "/api/tools":
             cat = {
                 n: {"policy": p, "description": d}
                 for n, (_, p, d) in services.CATALOGUE.items()
             }
             return self._send(json.dumps(cat).encode(), "application/json")
+        # Reports an agent wrote, addressed by content hash. The hash is
+        # the address on purpose: the same report always has the same URL,
+        # so it can be cited in a paper and re-fetched years later.
+        if path.startswith("/report/blob/"):
+            sha = unquote(path[len("/report/blob/") :]).strip().lower()
+            # A path component reaches the filesystem through blob_path, so
+            # it is checked here rather than trusted: only a hex digest.
+            if len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha):
+                return self._send(b"not a content hash", "text/plain", 400)
+            data = store.get_blob(self._con(), sha)
+            if data is None:
+                return self._send(b"no such report on this node", "text/plain", 404)
+            return self._send(data, "text/html; charset=utf-8")
         if path.startswith("/report/"):
             con = self._con()
             species = unquote(path[len("/report/") :])

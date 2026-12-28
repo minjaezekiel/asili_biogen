@@ -49,6 +49,10 @@ th { font-weight:600; color:var(--mute); font-size:.8rem;
 .prov { font:.8rem/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;
         color:var(--mute); white-space:pre-wrap; word-break:break-word; }
 .noprint { margin:2rem 0; }
+.fig { margin:1.6rem 0; padding:0; break-inside:avoid; page-break-inside:avoid; }
+.fig figcaption { color:var(--mute); font-size:.85rem; text-align:center;
+                  margin-top:.4rem; }
+.fig svg { border:1px solid var(--rule); border-radius:3px; }
 button { font:inherit; font-size:.9rem; padding:.5rem 1.1rem; cursor:pointer;
          border:1px solid var(--ink); background:var(--ink); color:#fff;
          border-radius:4px; }
@@ -299,5 +303,255 @@ def dossier_for(con, species: str, author: str = "") -> str | None:
         plant,
         services.extraction_plan(con, name),
         [services.interaction_check(con, name, d) for d in drugs],
+        author=author,
+    )
+
+
+def figure(svg: str, caption: str = "") -> str:
+    """Wrap a chart with its caption, kept on one page when printed.
+
+    A figure split across a page break is a figure nobody reads, which is
+    why `break-inside: avoid` is on the wrapper rather than left to luck.
+    """
+    if not svg:
+        return ""
+    body = f'<figure class="fig">{svg}'
+    if caption:
+        body += f"<figcaption>{escape(caption)}</figcaption>"
+    return body + "</figure>"
+
+
+def screen_report(
+    result: dict,
+    enrichment: dict | None = None,
+    actives=(),
+    question: str = "",
+    author: str = "",
+) -> str:
+    """A printable dossier for one library screen, with figures.
+
+    Shows the ranking as a chart *and* the complete list as a table. The
+    chart fits forty bars on a page and says how many it left out; the
+    table carries every compound, because the platform's one rule is that
+    the whole view stays available (docs/01-scope.md).
+
+    Args:
+        result: the dict from screen.screen() or the screen_library tool.
+        enrichment: optionally, the dict from screen.measure(), which adds
+            an ROC curve and the enrichment figures.
+        actives: names of known actives, marked in the chart.
+        question: what the screen was run to answer, printed at the top.
+        author: who ran it.
+
+    Returns:
+        Self-contained HTML, ready to print.
+
+    """
+    from . import charts
+
+    rows = result.get("results", [])
+    failures = result.get("failures", [])
+    summary = result.get("summary", {})
+    blocks = []
+
+    blocks.append(
+        section(
+            "What was run",
+            table(
+                ["", ""],
+                [
+                    ["Receptor", escape(result.get("receptor", "—"))],
+                    ["Molecules submitted", escape(summary.get("n_ligands", "—"))],
+                    ["Scored", escape(summary.get("n_scored", "—"))],
+                    ["Failed to dock", escape(summary.get("n_failed", 0))],
+                    ["Search effort", escape(summary.get("exhaustiveness", "—"))],
+                    ["Wall time", f"{escape(summary.get('seconds', '—'))} s"],
+                    ["Box", escape((result.get("box") or {}).get("mode", "—"))],
+                ],
+            ),
+        )
+    )
+
+    blocks.append(
+        figure(
+            charts.ranking(rows, highlight=actives),
+            "Docking score by compound. More negative is better. A score is "
+            "a ranking aid, not an affinity.",
+        )
+    )
+
+    if enrichment and enrichment.get("roc_auc") is not None:
+        scores = [r["affinity_kcal_mol"] for r in rows]
+        wanted = {str(a) for a in actives}
+        labels = [1 if r["name"] in wanted else 0 for r in rows]
+        blocks.append(
+            figure(
+                charts.roc(scores, labels),
+                "ROC against the known actives. The dashed diagonal is chance.",
+            )
+        )
+        ef_rows = [
+            [
+                escape(label),
+                escape(ef["enrichment_factor"]),
+                escape(ef["ceiling"]),
+                f"{escape(ef['n_actives_found'])} / {escape(ef['n_screened'])}",
+            ]
+            for label, ef in enrichment["enrichment"].items()
+        ]
+        blocks.append(
+            section(
+                "Enrichment",
+                f"<p>{escape(enrichment['reading'])}</p>"
+                + table(
+                    ["Cut-off", "Enrichment", "Ceiling", "Actives in slice"], ef_rows
+                )
+                + note(enrichment["ceiling"], "warn")
+                + (
+                    note(enrichment["warning"], "stop")
+                    if enrichment.get("warning")
+                    else ""
+                )
+                + (
+                    note(enrichment["decoy_bias"]["verdict"], "stop")
+                    if enrichment.get("decoy_bias", {}).get("confounded")
+                    else ""
+                ),
+            )
+        )
+
+    blocks.append(
+        section(
+            "Complete ranking",
+            "<p>Every molecule submitted appears below, failures included. "
+            "The chart above shows only what fits on a page.</p>"
+            + table(
+                ["Rank", "Compound", "kcal/mol", "Tier"],
+                [
+                    [
+                        escape(r.get("rank", "—")),
+                        escape(r.get("name", "?")),
+                        escape(r.get("affinity_kcal_mol", "—")),
+                        tier_badge("C"),
+                    ]
+                    for r in rows
+                ]
+                + [
+                    [
+                        "—",
+                        escape(f.get("name", "?")),
+                        "not scored",
+                        escape(f.get("reason", "")),
+                    ]
+                    for f in failures
+                ],
+            ),
+        )
+    )
+
+    if result.get("ceiling"):
+        blocks.append(note(result["ceiling"], "warn"))
+
+    return render(
+        title=f"Screen: {result.get('receptor', 'target')}",
+        question=question
+        or f"Which of {summary.get('n_ligands', 'these')} "
+        f"molecules are worth testing against "
+        f"{result.get('receptor', 'this target')}?",
+        blocks=blocks,
+        author=author,
+    )
+
+
+def assay_report(
+    compound: str,
+    target: str,
+    fit: dict,
+    concentrations,
+    responses,
+    plate: dict | None = None,
+    question: str = "",
+    author: str = "",
+) -> str:
+    """A printable dossier for one dose-response measurement.
+
+    The figure a bench scientist wants on paper: measured points with the
+    fitted curve drawn through them, so a reader can judge the fit instead
+    of taking an R-squared on trust.
+
+    Args:
+        compound: what was tested.
+        target: what it was tested against.
+        fit: the dict from bench.fit_dose_response().
+        concentrations: the doses tested.
+        responses: the readings, same order.
+        plate: optionally, the QC verdict from bench.qc(), which adds the
+            plate heatmap and the QC table.
+        question: what the assay was run to answer.
+        author: who ran it.
+
+    Returns:
+        Self-contained HTML, ready to print.
+
+    """
+    from . import charts
+
+    blocks = [
+        figure(
+            charts.dose_response(
+                fit, concentrations, responses, title=f"{compound} against {target}"
+            ),
+            "Open circles are measured readings; the line is the fitted "
+            "four-parameter logistic.",
+        )
+    ]
+
+    result_rows = [
+        [
+            "IC50",
+            f"{escape(fit.get('ic50'))} {escape(fit.get('unit', ''))}"
+            if fit.get("ic50")
+            else escape(fit.get("ic50_bound", "not determined")),
+        ],
+        ["Hill slope", escape(fit.get("hill_slope", "—"))],
+        ["R²", escape(fit.get("r_squared", "—"))],
+        ["Points", escape(fit.get("n_points", "—"))],
+        ["Range tested", escape(fit.get("concentration_range", "—"))],
+        ["Evidence", tier_badge(fit.get("evidence", "E1"))],
+    ]
+    warnings = "".join(
+        note(fit[key], "warn")
+        for key in ("reason", "hill_warning", "fit_warning")
+        if fit.get(key)
+    )
+    blocks.append(section("Result", table(["", ""], result_rows) + warnings))
+
+    if plate:
+        qc_rows = [
+            [escape(k), escape(v)]
+            for k, v in plate.get("checks", {}).items()
+            if not isinstance(v, dict)
+        ]
+        blocks.append(
+            section(
+                "Plate quality",
+                f"<p>{escape(plate.get('verdict', ''))}</p>"
+                + table(["Check", "Value"], qc_rows)
+                + "".join(note(f, "stop") for f in plate.get("failures", [])),
+            )
+        )
+        if plate.get("wells"):
+            blocks.append(
+                figure(
+                    charts.plate_heatmap(plate["wells"]),
+                    "Readings in plate orientation. Dark is high. A dried "
+                    "edge or a missed row shows here and nowhere else.",
+                )
+            )
+
+    return render(
+        title=f"Assay: {compound} against {target}",
+        question=question or f"What concentration of {compound} inhibits {target}?",
+        blocks=blocks,
         author=author,
     )

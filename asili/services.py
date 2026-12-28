@@ -20,6 +20,7 @@ from . import bench as _bench
 from . import chem, evidence, runner, seed, store
 from . import dock as _dock
 from . import enrichment as _enrichment
+from . import report as _report
 from . import screen as _screen
 
 # --- the tool catalogue ------------------------------------------------------
@@ -876,6 +877,183 @@ def screen_library(
     out["receptor_confidence"] = struct.get("mean_plddt")
     if struct.get("kind") == "predicted":
         out["receptor_caveat"] = struct.get("confidence_note")
+    return out
+
+
+@tool(
+    "record",
+    "Write a printable report (HTML with vector charts) and store it. "
+    "Returns a file path and a URL; open it and use Print to save a PDF. "
+    "This is how an AI delivers a finished, exportable document.",
+)
+def write_report(
+    con,
+    title: str,
+    question: str,
+    sections: list[dict],
+    author: str = "",
+    db_path: str = "",
+) -> dict:
+    """Compose a report from sections an AI has written, and store it.
+
+    The export path for an agent-driven campaign. A model calls the
+    analysis tools, decides what the findings are, then calls this with its
+    own prose and whichever figures it wants. The result is a
+    self-contained HTML file -- no network, no fonts to fetch, charts as
+    inline SVG -- stored by content hash like every other artefact, so the
+    same report always has the same address and can be cited.
+
+    PDF comes from the browser's own print-to-PDF, which every machine
+    already has. Shipping WeasyPrint or wkhtmltopdf would mean Cairo and
+    Pango on Windows, and that breaks the promise that this installs
+    anywhere; see the note at the top of asili/report.py.
+
+    Each entry in `sections` is a dict:
+
+        {"heading": "...", "body": "a paragraph of prose"}
+        {"heading": "...", "table": {"headers": [...], "rows": [[...]]}}
+        {"heading": "...", "note": "...", "kind": "warn" | "stop"}
+        {"figure": "dose_response", "fit": {...},
+         "concentrations": [...], "responses": [...], "caption": "..."}
+        {"figure": "ranking", "results": [...], "highlight": [...]}
+        {"figure": "roc", "scores": [...], "labels": [...]}
+        {"figure": "plate", "wells": {...}}
+
+    Unknown keys are reported rather than ignored, because a section an
+    agent meant to include and that silently vanished is worse than an
+    error.
+
+    Args:
+        title: the report's title.
+        question: what the report set out to answer, printed at the top.
+        sections: the content, in order.
+        author: who or what produced it.
+        db_path: where the node lives, for locating the blob directory.
+
+    Returns:
+        The stored path, the sha256 that addresses it, a URL to open on a
+        running node, and `unknown_sections` naming anything skipped.
+
+    """
+    from . import charts as _charts
+
+    blocks, unknown = [], []
+    for i, spec in enumerate(sections or [], start=1):
+        if not isinstance(spec, dict):
+            unknown.append(f"section {i} is not an object")
+            continue
+        heading = spec.get("heading", "")
+        kind = spec.get("figure")
+        if kind == "dose_response":
+            svg = _charts.dose_response(
+                spec.get("fit", {}),
+                spec.get("concentrations", []),
+                spec.get("responses", []),
+                title=heading or "Dose-response",
+            )
+            blocks.append(_report.figure(svg, spec.get("caption", "")))
+        elif kind == "ranking":
+            svg = _charts.ranking(
+                spec.get("results", []),
+                highlight=spec.get("highlight", ()),
+                title=heading or "Ranking",
+            )
+            blocks.append(_report.figure(svg, spec.get("caption", "")))
+        elif kind == "roc":
+            svg = _charts.roc(
+                spec.get("scores", []),
+                spec.get("labels", []),
+                title=heading or "ROC curve",
+            )
+            blocks.append(_report.figure(svg, spec.get("caption", "")))
+        elif kind == "plate":
+            svg = _charts.plate_heatmap(
+                spec.get("wells", {}), title=heading or "Plate readings"
+            )
+            blocks.append(_report.figure(svg, spec.get("caption", "")))
+        elif kind:
+            unknown.append(f"section {i}: unknown figure type {kind!r}")
+        elif spec.get("table"):
+            spec_table = spec["table"]
+            blocks.append(
+                _report.section(
+                    heading,
+                    _report.table(
+                        [_report.escape(h) for h in spec_table.get("headers", [])],
+                        [
+                            [_report.escape(c) for c in row]
+                            for row in spec_table.get("rows", [])
+                        ],
+                    ),
+                )
+            )
+        elif spec.get("note"):
+            blocks.append(_report.note(spec["note"], spec.get("kind", "")))
+        elif spec.get("body"):
+            paragraphs = "".join(
+                f"<p>{_report.escape(p)}</p>"
+                for p in str(spec["body"]).split("\n\n")
+                if p.strip()
+            )
+            blocks.append(
+                _report.section(heading, paragraphs) if heading else paragraphs
+            )
+        else:
+            unknown.append(f"section {i}: nothing to render (no body, table or figure)")
+
+    html_text = _report.render(
+        title=title,
+        question=question,
+        blocks=blocks,
+        author=author or "Asili Biogen agent",
+    )
+
+    run_id = store.add_run(con, "report.write", params={"title": title})
+    sha = store.put_blob(
+        con,
+        html_text.encode("utf-8"),
+        media_type="text/html",
+        db_path=db_path or None,
+    )
+    path = store.blob_path(con, sha)
+
+    # Registered as an entity so the UI can list past reports without
+    # anyone having to remember a 64-character hash. The hash stays the
+    # address; this is the index.
+    store.add_entity(
+        con,
+        "report",
+        sha,
+        {
+            "title": title,
+            "question": question,
+            "author": author or "Asili Biogen agent",
+            "sections": len(blocks),
+            "bytes": len(html_text.encode("utf-8")),
+        },
+    )
+    store.finish_run(con, run_id)
+
+    out = {
+        "written": True,
+        "title": title,
+        "sha256": sha,
+        "path": str(path) if path else None,
+        "bytes": len(html_text.encode("utf-8")),
+        "sections_rendered": len(blocks),
+        "open_with": (
+            "Open the path in any browser, then Print and choose Save as PDF. "
+            "The file is self-contained: no network, no external fonts, and "
+            "charts are vector SVG so they stay sharp at any size."
+        ),
+        "url_on_a_running_node": f"/report/blob/{sha}",
+    }
+    if unknown:
+        out["unknown_sections"] = unknown
+        out["warning"] = (
+            f"{len(unknown)} section(s) could not be rendered and were left "
+            f"out. They are listed so nothing vanishes silently."
+        )
     return out
 
 

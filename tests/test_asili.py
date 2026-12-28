@@ -1077,6 +1077,153 @@ def test_selectivity_index_calls_a_poison_a_poison():
     assert not bench.selectivity_index(0, 5.0)["ok"]
 
 
+def test_writes_survive_closing_the_connection():
+    """Regression: an ingested bench result was gone on the next open.
+
+    Python's sqlite3 opens an implicit transaction on the first write and
+    commits only when asked. Commits here were manual and scattered, so
+    every new write path had to remember one -- and two did not. A plate
+    result recorded at tier E1 reported success, was visible on the same
+    connection, and had vanished when the node was reopened. Losing a
+    prediction is an annoyance; losing a lab's measurement loses something
+    nobody can recompute.
+
+    Connections are autocommit now. This test opens a real file, writes,
+    closes, and reopens, because an in-memory database cannot show the bug
+    at all -- which is why the offline suite missed it for so long.
+    """
+    import tempfile
+    from pathlib import Path as _P
+
+    from asili import bench
+
+    with tempfile.TemporaryDirectory() as tmp:
+        db = _P(tmp) / "node.db"
+
+        con = store.connect(db)
+        store.init(con)
+        bench.ingest_result(
+            con, "artemisinin", "P. falciparum", {"ok": True, "ic50": 2.0}
+        )
+        services.add_compound(con, "ciprofloxacin", mw=331.3)
+        con.close()
+
+        reopened = store.connect(db)
+        assertions = reopened.execute(
+            "SELECT predicate, value, evidence FROM assertion"
+        ).fetchall()
+        assert len(assertions) == 1, "the bench result did not survive a reopen"
+        assert assertions[0]["evidence"] == "E1"
+        assert assertions[0]["value"] == 2.0
+        assert store.get_entity(reopened, "compound", "ciprofloxacin") is not None
+
+
+def test_a_written_report_is_stored_and_addressable():
+    """A report an agent writes must still be there after the node restarts."""
+    import tempfile
+    from pathlib import Path as _P
+
+    with tempfile.TemporaryDirectory() as tmp:
+        db = _P(tmp) / "node.db"
+        con = store.connect(db)
+        store.init(con)
+
+        out = services.call(
+            con,
+            "write_report",
+            {
+                "title": "Test report",
+                "question": "Does this render?",
+                "db_path": str(db),
+                "sections": [
+                    {"heading": "Prose", "body": "One paragraph.\n\nAnother."},
+                    {
+                        "heading": "Numbers",
+                        "table": {"headers": ["a", "b"], "rows": [[1, 2]]},
+                    },
+                    {"note": "A caveat.", "kind": "warn"},
+                    {"figure": "roc", "scores": [1, 2, 3, 4], "labels": [1, 0, 1, 0]},
+                    {"heading": "nonsense", "unrecognised_key": True},
+                ],
+            },
+        )
+        assert out["written"] and len(out["sha256"]) == 64
+        assert out["sections_rendered"] == 4
+        # A section the agent meant to include must never vanish quietly.
+        assert out["unknown_sections"], "an unrenderable section was swallowed"
+        con.close()
+
+        reopened = store.connect(db)
+        data = store.get_blob(reopened, out["sha256"])
+        assert data is not None, "the report did not survive a reopen"
+        text = data.decode()
+        assert "<svg" in text, "the ROC figure is missing"
+        assert "@page" in text, "print stylesheet missing: this cannot become a PDF"
+        assert "window.print()" in text, "no print button"
+        # Self-contained: a report that fetches a font or a script is one
+        # that breaks offline, which is where this node is meant to work.
+        assert 'src="http' not in text and 'href="http' not in text
+
+
+def test_charts_are_well_formed_xml_and_self_contained():
+    """A malformed SVG is dropped silently by the browser, printing a blank."""
+    import xml.etree.ElementTree as ET
+
+    from asili import bench, charts
+
+    xs = [0.03, 0.1, 0.3, 1.0, 3.0, 10.0, 30.0, 100.0]
+    ys = [bench.four_pl(x, 5.0, 100.0, 0.3010, 1.0) for x in xs]
+    fit = bench.fit_dose_response(xs, ys)
+
+    figures = {
+        "dose_response": charts.dose_response(fit, xs, ys),
+        "ranking": charts.ranking(
+            [
+                {"name": "a", "affinity_kcal_mol": -9.1},
+                {"name": "b<script>", "affinity_kcal_mol": -7.0},
+            ],
+            highlight=["a"],
+        ),
+        "roc": charts.roc([1, 2, 3, 4], [1, 0, 1, 0]),
+        "plate": charts.plate_heatmap({"A1": 1.0, "A2": 0.5, "B1": 0.2, "B2": 0.9}),
+    }
+    for name, svg in figures.items():
+        assert svg, f"{name} produced nothing"
+        ET.fromstring(svg)  # raises if the browser would reject it
+        assert "http://" not in svg.replace('xmlns="http://www.w3.org/2000/svg"', ""), (
+            f"{name} references something external"
+        )
+        assert "<script" not in svg, f"{name} contains script"
+
+    # A compound name is user data and reaches the SVG: it must be escaped,
+    # or one angle bracket breaks the whole figure.
+    assert "&lt;script&gt;" in figures["ranking"]
+
+    # Nothing to plot returns empty rather than a broken figure, so callers
+    # do not each have to guard.
+    assert charts.dose_response({}, [], []) == ""
+    assert charts.ranking([]) == ""
+    assert charts.roc([1, 2], [1, 1]) == ""
+    assert charts.plate_heatmap({}) == ""
+
+
+def test_dose_response_figure_hides_an_ic50_it_cannot_support():
+    """A dashed line at an untested concentration is a figure telling a lie."""
+    from asili import bench, charts
+
+    xs = [0.03, 0.1, 0.3, 1.0, 3.0, 10.0, 30.0, 100.0]
+    weak = [bench.four_pl(x, 5.0, 100.0, 3.5, 1.0) for x in xs]
+    fit = bench.fit_dose_response(xs, weak)
+    assert fit["extrapolated"]
+
+    svg = charts.dose_response(fit, xs, weak)
+    assert svg
+    assert "IC50" not in svg, "an extrapolated IC50 was drawn on the chart"
+
+    good = [bench.four_pl(x, 5.0, 100.0, 0.3010, 1.0) for x in xs]
+    assert "IC50" in charts.dose_response(bench.fit_dose_response(xs, good), xs, good)
+
+
 if __name__ == "__main__":
     passed = 0
     for name, fn in sorted(globals().items()):

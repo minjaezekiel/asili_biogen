@@ -84,7 +84,7 @@ leaves your machine and there is no API key. `asili models` lists what you
 have installed. `asili mcp` exposes the same tools over MCP for any AI client;
 that path needs `pip install "asili[mcp]"`.
 
-Both faces call one catalogue of twenty-three tools, so neither can do something the
+Both faces call one catalogue of 24 tools, so neither can do something the
 other cannot.
 
 ### Everything else
@@ -191,6 +191,7 @@ makes the rest credible. → [01-scope.md](docs/01-scope.md)
 | **Bench results in** | A plate-reader CSV | QC verdict (Z′, control overlap, solvent activity, edge effect) — bad plates **rejected**, not caveated |
 | **Dose response** | Concentrations + readings | IC50 with Hill slope and fit quality, or a bound when the data don't reach 50% |
 | **Calibration** | The node's own results | Its measured hit rate, stated with *n* and what it does not cover |
+| **Reports** | Anything above | A printable document with **vector charts** — dose–response curves, rankings, ROC, plate heatmaps — that an AI writes and you print to PDF |
 
 Run `asili ask "what can this node run?"` — `node_capability` reports which
 heavy tools are actually available here, so nothing promises what it cannot
@@ -239,6 +240,57 @@ for a target class that matters here. Until that is run, **the screen is a
 correctly wired pipeline whose selectivity is unmeasured.** That is Phase 3
 in [07-roadmap.md](docs/07-roadmap.md), and this section will carry the
 figure when it exists rather than a promise that it will.
+
+## Reports and PDF export
+
+An AI can write a finished, exportable document. It calls the analysis
+tools, decides what the findings are, then calls `write_report` with its own
+prose and whichever figures it wants:
+
+```python
+write_report(
+  title="Artemisinin against P. falciparum",
+  question="What concentration inhibits the parasite?",
+  sections=[
+    {"heading": "Finding", "body": "IC50 2 uM, Hill 1.0, R-squared 1.00."},
+    {"figure": "dose_response", "fit": fit,
+     "concentrations": [...], "responses": [...]},
+    {"heading": "Numbers", "table": {"headers": [...], "rows": [[...]]}},
+    {"note": "Evidence tier E1: measured, not predicted.", "kind": "warn"},
+  ])
+```
+
+It returns a file path, a `sha256`, and a URL. Open it and press **Print →
+Save as PDF**. Saved reports also appear in the web UI, so nobody has to
+remember a hash.
+
+Four figure types, all inline SVG: `dose_response` (measured points with the
+fitted curve through them), `ranking` (a screen, best first, actives
+marked), `roc`, and `plate` (the plate in its physical orientation, which
+is the fastest way to see a dried edge or a row the dispenser missed).
+
+Decisions worth knowing:
+
+- **No PDF library.** No WeasyPrint, no wkhtmltopdf, no reportlab, no
+  LaTeX. Each needs system libraries — Cairo and Pango on Windows are a
+  support burden on their own — and that breaks "installs anywhere". Every
+  machine that can open the file already has a PDF writer. The `@page`
+  rules handle margins, pagination and page numbers.
+- **No charting library either.** SVG is in every browser, prints as
+  vector rather than blurry raster, and needs no JavaScript. Colours are
+  literal and every series is distinguishable by shape *and* label, so a
+  figure still reads on a monochrome laser printer — which is what a
+  university department actually owns.
+- **Self-contained.** No network, no external fonts, no script. A report
+  opens on a laptop with the Wi-Fi off, years later. A test asserts it.
+- **Addressed by content hash,** like every other artefact, so the same
+  report always has the same URL and can be cited.
+- **A figure never draws an IC50 the data do not support.** When the
+  tested range never crossed 50% inhibition, the marker is omitted — a
+  dashed line at a concentration nobody tested is a figure contradicting
+  its own caption.
+- **A section it cannot render is reported, never dropped.** A section an
+  agent meant to include and that silently vanished is worse than an error.
 
 ## Read in this order
 
