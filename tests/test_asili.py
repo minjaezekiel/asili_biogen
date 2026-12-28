@@ -124,6 +124,60 @@ def test_predictions_are_labelled_C(con):
         assert out["evidence"] == "C", out
 
 
+def test_agent_loop_executes_tools_and_stops(con):
+    """The loop is verified without a model: stub the HTTP call."""
+    from asili import agent
+    seed.ingest(con)
+    scripted = [
+        {"message": {"role": "assistant", "tool_calls": [
+            {"function": {"name": "get_plant",
+                          "arguments": {"species": "Prunus africana"}}}]}},
+        {"message": {"role": "assistant",
+                     "content": "Prunus africana is CITES Appendix II."}},
+    ]
+    seen = []
+
+    def fake_post(url, payload, timeout=300):
+        seen.append(payload)
+        return scripted[len(seen) - 1]
+
+    real, agent._post = agent._post, fake_post
+    try:
+        out = agent.ask(con, "tell me about Prunus africana", verbose=False)
+    finally:
+        agent._post = real
+
+    assert out["trace"][0]["tool"] == "get_plant"
+    assert out["trace"][0]["result"]["species"] == "Prunus africana"
+    assert "CITES" in out["answer"]
+    # the model was handed real schemas, and the tool result went back to it
+    assert seen[0]["tools"], "no tools offered to the model"
+    assert any(m.get("role") == "tool" for m in seen[1]["messages"])
+
+
+def test_agent_survives_a_bad_tool_call(con):
+    from asili import agent
+    scripted = [
+        {"message": {"tool_calls": [
+            {"function": {"name": "no_such_tool", "arguments": {}}}]}},
+        {"message": {"content": "I could not do that."}},
+    ]
+    n = [0]
+
+    def fake_post(url, payload, timeout=300):
+        n[0] += 1
+        return scripted[n[0] - 1]
+
+    real, agent._post = agent._post, fake_post
+    try:
+        out = agent.ask(con, "break it", verbose=False)
+    finally:
+        agent._post = real
+    # the error is reported to the model, never raised at the user
+    assert "error" in out["trace"][0]["result"]
+    assert out["answer"] == "I could not do that."
+
+
 if __name__ == "__main__":
     passed = 0
     for name, fn in sorted(globals().items()):
