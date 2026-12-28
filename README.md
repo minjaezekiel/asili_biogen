@@ -99,6 +99,107 @@ asili evidence                     # the ladder
 asili explain 7                    # full provenance for one claim
 ```
 
+## A tour in six pictures
+
+Every picture below is a screenshot of this software running, taken from a
+real node with the shipped seed data and a model running locally. Nothing
+is a mock-up. Each one is reproducible: start the node and open the link
+under the picture.
+
+```bash
+asili init && asili load && asili serve
+```
+
+### 1. Ask a question and watch the work
+
+Type a question, press **Ask**. The model chooses tools, and every step
+appears as it happens: which tool, what it passed, what came back, how
+long it took. Open any step to read the raw arguments and the raw result.
+
+![Asking a question, with the live tool trace](docs/images/0-ask.png)
+
+The trace is the point. A model that drives scientific tools has to be
+auditable by the person relying on it, and an answer with no visible
+working is auditable by nobody. Here you can see the answer came from
+`get_plant`, on this node's data, and not from the model's memory.
+
+You can also see this model's limits: that answer is from `llama3.2:1b`,
+a one-billion-parameter model, and it is muddled. The trace shows exactly
+where it went wrong, which is the honest version of a demo. A larger
+model (`qwen3:8b`) does noticeably better. Everything runs on your
+machine — nothing you type is sent anywhere.
+
+> `http://localhost:8787/#ask=What does this node know about Artemisia annua?`
+
+### 2. Look up what is actually recorded
+
+![A plant record showing its evidence tier and the unverified caveat](docs/images/1-plant.png)
+
+Note the two things the interface will not let you miss: the record is
+marked **UNVERIFIED**, and the extraction plan is tagged **C** —
+a computational prediction, a different kind of claim from a measurement.
+Note also what the plan says: the traditional water preparation does *not*
+efficiently extract the active. Traditional preparation and effective dose
+are not the same thing, and the software says so rather than flattering
+the tradition.
+
+> `http://localhost:8787/#plant=Artemisia annua`
+
+### 3. A search that finds nothing says so
+
+![A search for a typhoid cure, with a banner explaining nothing matched](docs/images/2-nothing.png)
+
+This is the search that first broke the interface — it used to crash the
+page. Now it returns the honest answer. Nothing in this node matches that
+question, and the records shown below the banner share a single word with
+it. They are **not** answers, and the node says so in those words rather
+than presenting seven plants to someone asking about typhoid.
+
+> `http://localhost:8787/#q=viral cure for bacteria typhoid`
+
+### 4. Bring your own plate
+
+![A plate-reader CSV checked for quality, showing Z-prime 0.9421](docs/images/3-plate.png)
+
+A plate-reader CSV, read in the page and sent to the node on your own
+machine. It goes through the same QC gate the command line uses and the
+same one an AI agent must pass — Z′, control overlap, edge effect. A
+plate below Z′ 0.5 is **rejected**, not reported with a caveat, because a
+bad plate that reaches the model teaches the wrong thing and from then on
+the error is invisible. From here you can ask the AI to interpret it, or
+save a printable report with the plate map drawn in.
+
+No plate reader? The link below loads an example one.
+
+> `http://localhost:8787/#demo=plate`
+
+### 5. Every tool, not the ones somebody made a button for
+
+![The full tool list grouped by policy tier](docs/images/4-tools.png)
+
+All 24 tools, grouped by what they do, each with a form built from its own
+schema. This is the same list an AI agent receives over MCP — the browser
+gets no extra tools and no private ones. Run any of them and read the
+unedited result.
+
+The list is generated, not hand-written, so a tool added to the node
+tomorrow appears here on its own. An interface that shows whichever
+features somebody remembered to expose is the same failure as a screen
+that shows only its top ten hits.
+
+### 6. A report you can print
+
+![A printable dossier with a Print or save as PDF button](docs/images/5-report.png)
+
+Any result becomes a self-contained HTML document: no network, no external
+fonts, charts as vector SVG. Press **Print** and choose *Save as PDF* —
+your browser already has the one PDF engine that works on every platform.
+An AI agent produces exactly the same file through `write_report` over
+MCP, and it is addressed by content hash, so the same report always has
+the same URL and can be cited.
+
+> `http://localhost:8787/report/Artemisia annua`
+
 ## The thesis in one paragraph
 
 Drug discovery is concentrated in a handful of well-funded institutions, while
@@ -133,6 +234,8 @@ in the clinic. We attack the early 20–30% where a scientist with a good
 question and a modest lab can lead, without a billion-dollar facility.
 
 ## The five verbs
+
+*This is the shape of the finished platform, not a feature list. Verb 1 is built for proteins and not for sequences; verbs 2 and 3 are largely unbuilt. See [what it does not do yet](#what-it-does-not-do-yet).*
 
 | | | |
 |---|---|---|
@@ -170,16 +273,16 @@ lives in its own `NOT NULL` column so it can never be silently promoted to a
 fact. Most of what this platform generates is `C`. Saying so plainly is what
 makes the rest credible. → [01-scope.md](docs/01-scope.md)
 
-## What it actually does
+## What it actually does today
+
+Every row here is a tool you can run right now, from the browser, the
+command line, or an AI agent over MCP. There are 24 of them and the web
+interface lists all 24 with their arguments — see
+[the tour](#a-tour-in-six-pictures).
 
 | | Input | Output |
 |---|---|---|
-| **Target finding** | A pathogen genome | Ranked, essential, druggable targets with structures |
-| **Hit finding** | A target + a library | Ranked candidates with ADMET and synthesis routes |
 | **Herb to lead** | A plant + a traditional use | Constituents, likely targets, improved analogues, an extraction plan |
-| **Phage matching** | A clinical isolate | A ranked phage cocktail to isolate and test |
-| **CRISPR design** | A resistance gene | Validated guides, with delivery named as the unsolved part |
-| **Epitope design** | A pathogen proteome | Vaccine candidates checked against *your* population's HLA frequencies, not only European reference panels |
 | **Dosing** | A compound + molecular weight | A dilution series, stock solution, DMSO check, and the mass to weigh out |
 | **Derivatives** | A compound + its defect | Scaffold-preserving medicinal-chemistry moves |
 | **Mass production** | A dose and a target price | Campaign tonnage, starting material, implied cost per kg |
@@ -196,6 +299,36 @@ makes the rest credible. → [01-scope.md](docs/01-scope.md)
 Run `asili ask "what can this node run?"` — `node_capability` reports which
 heavy tools are actually available here, so nothing promises what it cannot
 do.
+
+## What it does not do yet
+
+The sections above this one describe where the project is going. This is
+the part that is not written. It is listed here, next to what is built,
+because a plan printed in the present tense is how open-source projects
+start lying to the people who rely on them.
+
+**There is no sequence code in this repository at all.** Not a genome
+mirror, not a FASTA reader, not a viewer. `grep -ri "fasta\|genome" asili/`
+returns nothing. So, specifically:
+
+| | What it would take | Status |
+|---|---|---|
+| **See a DNA or RNA strand** | A sequence store, a FASTA/GenBank reader, and a browser view that draws bases, genes and reading frames | **not started** |
+| **RNA secondary structure** | A folding engine (ViennaRNA) invoked as a container, like Vina is | **not started** |
+| **Target finding** | A pathogen genome in, essential and druggable genes out — annotation, orthology, essentiality | **not started** |
+| **Phage matching** | A phage genome mirror and host-range matching against a clinical isolate | **not started** |
+| **CRISPR design** | Guide scoring and off-target search against a reference genome | **not started** |
+| **Epitope design** | Proteome scanning against population HLA frequencies | **not started** |
+| **Genome mirrors** | GenBank/RefSeq at local-disk speed on a national node | **not started** |
+
+What *does* exist on the structural side is proteins: `get_structure`
+fetches a real structure from AlphaFold DB or the PDB by accession, caches
+it, and `binding_site` and `dock_compound` work on it. That is the
+3D-structure half of "See". The sequence half is absent.
+
+If you came here for the DNA and RNA, that is the honest answer, and
+[07-roadmap.md](docs/07-roadmap.md) is where the plan for it lives. It is
+also the single largest thing a contributor could pick up.
 
 Plants are the richest starting point, not a restriction: `add_compound`
 registers any molecule — synthetic, semi-synthetic, or an approved medicine —
@@ -218,7 +351,7 @@ line is a command you can run yourself.
 | The metrics are not the untested part | ROC-AUC exactly 1.0 / 0.0 / 0.5 on perfect, inverted and all-tied rankings; EF with its ceiling; a weight-separable decoy set correctly flagged | `test` job, offline |
 
 ```bash
-python3 tests/test_asili.py        # 41 checks, offline, under a second
+python3 tests/test_asili.py        # 77 checks, offline, under a second
 python3 tests/known_answers.py     # the live ones: network + a container runtime
 ```
 
