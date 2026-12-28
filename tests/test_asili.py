@@ -505,6 +505,16 @@ def test_runner_builds_the_right_command_for_each_runtime():
     assert "-v" in d and "/host/work:/work" in d
     assert d[-2:] == args
 
+    # Regression, cost: ten minutes of a container that looked busy and was
+    # not. The autodock-vina image runs the binary from a shell wrapper. With
+    # no init process the wrapper is PID 1, never reaps the finished binary,
+    # and the container sits on a zombie child until the timeout. With --init
+    # the same docking returned in 22 seconds. Do not drop this flag.
+    assert "--init" in d, "containers need an init process to reap children"
+
+    pod = runner._command("podman", "img@sha256:abc", args, mounts, "/work")
+    assert "--init" in pod, "podman inherits the same wrapper problem"
+
     a = runner._command("apptainer", "img@sha256:abc", args, mounts, "/work")
     assert a[:2] == ["apptainer", "exec"]
     assert "--bind" in a and "/host/work:/work" in a

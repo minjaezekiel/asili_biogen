@@ -2,16 +2,23 @@
 
 *From the DNA of every living thing to medicines from trees and herbs.*
 
-An open, African, AI-driven drug-discovery platform. Public genomes and
-pathogens at local-disk speed; DNA and RNA you can read and analyse; an agent
-that designs candidate drugs and scores them in simulation; and a pipeline that
-turns the continent's medicinal trees and herbs into standardised, affordable
-medicines.
+An open, AI-driven drug-discovery platform for **any researcher, anywhere, on
+any pathogen or any medicinal plant.** Public genomes at local-disk speed; DNA
+and RNA you can read and analyse; an agent that designs candidate molecules and
+scores them in simulation; and a pipeline that turns traditional plant medicine
+into standardised, affordable treatment.
 
-***Asili*** is Swahili for *origin* — the source, the root, what a thing
-comes from. Joined to *bio*: the study of origins. Fitting twice over, for a
-platform whose two raw materials are the genomes of living things and the plant
-knowledge Africa has carried for generations.
+Nothing here is region-locked. The workflows take a genome, a protein, a
+molecule or a plant — they neither know nor care where it came from. Point it
+at *Klebsiella* in Nairobi, dengue in Jakarta, an Amazonian shrub, a Nordic
+lichen, or a compound from your own screening library. It works the same way.
+
+***Asili*** is Swahili for *origin* — the source, the root, what a thing comes
+from. Joined to *bio*: the study of origins. The project began in Africa
+because that is where the gap between disease burden and discovery capacity is
+widest, and the first dataset shipped is African flora. **That is a starting
+point, not a boundary.** Contributions of plants, pathogens and structures from
+any part of the world are welcome and need no special case in the code.
 
 > **Licence:** Apache-2.0 · **Package:** `asili` · **Status:** Phase 1 in progress —
 > the store, the evidence ladder, the ethnobotany seed and the CLI run today;
@@ -89,12 +96,19 @@ asili explain 7                    # full provenance for one claim
 
 ## The thesis in one paragraph
 
-Africa carries a disproportionate share of the world's infectious-disease
-burden and hosts a tiny fraction of its drug discovery. The knowledge needed to
+Drug discovery is concentrated in a handful of well-funded institutions, while
+most of the world's disease burden sits elsewhere. The knowledge needed to
 change that — every public genome, 200M+ predicted protein structures, millions
 of bioactive compounds, two decades of open AI models — already exists and is
-mostly free. What is missing is infrastructure that puts it in African
-institutions, under African governance, connected to African wet labs.
+mostly free. What is missing is infrastructure that puts it in the hands of any
+lab with a modest budget, under its own governance, connected to its own bench.
+
+That describes an under-resourced university anywhere: Nairobi, Dhaka, Lima,
+Hanoi, or a small department in a wealthy country that cannot buy commercial
+pipeline licences. The design target was African institutions because the gap
+is starkest there, and every constraint that follows from it — runs offline,
+installs without admin rights, no licence an institution cannot afford, works
+on one machine — makes the tool better for everyone else too.
 
 Asili Biogen does not discover drugs, and it is not a button that turns a
 pathogen's genome into a cure. **It shows a scientist all 4,000,000 molecules
@@ -110,8 +124,8 @@ The honest promise: compress the first three to five years of discovery —
 finding the target, finding a molecule that hits it, choosing what to
 synthesise — into months, at a fraction of the cost. Median cost to market is
 ~US$985M and under 1 in 10 phase I entrants are approved; most of that is spent
-in the clinic. We attack the early 20–30% where African scientists can lead
-without a billion-dollar laboratory.
+in the clinic. We attack the early 20–30% where a scientist with a good
+question and a modest lab can lead, without a billion-dollar facility.
 
 ## The five verbs
 
@@ -127,10 +141,10 @@ without a billion-dollar laboratory.
 
 | | |
 |---|---|
-| **1 · A Library of Life** | National nodes mirroring GenBank/RefSeq, UniProt, PDB, AlphaFold DB, ChEMBL and the natural-product databases (LOTUS, COCONUT, ANPDB), so a researcher in Kigali or Kisangani works at local-disk speed with the internet down. → [09-nodes.md](docs/09-nodes.md) |
+| **1 · A Library of Life** | National nodes mirroring GenBank/RefSeq, UniProt, PDB, AlphaFold DB, ChEMBL and the natural-product databases (LOTUS, COCONUT, ANPDB), so a researcher in Kigali, Kisangani, Kathmandu or any campus on a metered connection works at local-disk speed with the internet down. → [09-nodes.md](docs/09-nodes.md) |
 | **2 · Science engines** | Open, GPU-accelerated pipelines: pathogen genomics and target nomination, structure prediction, docking, generative medicinal chemistry, ADMET, phage discovery, CRISPR guide design, and a natural-products engine that plans extraction and fractionation. → [05-workflows.md](docs/05-workflows.md) |
 | **3 · An agent you can trust** | The whole platform is an MCP server, so any AI assistant can run a discovery campaign — every step logged, every computation an auditable job, and nothing moves toward a laboratory without a named human approving it. → [06-agent-mcp.md](docs/06-agent-mcp.md) |
-| **4 · From tree to trial** | A graph of African medicinal plants — traditional use, chemistry, extraction, evidence grade, consent provenance — feeding the same engines. Artemisinin proved a traditional fever plant can become a first-line therapy. → [05-workflows.md](docs/05-workflows.md) |
+| **4 · From tree to trial** | A graph of medicinal plants — traditional use, chemistry, extraction, evidence grade, consent provenance — feeding the same engines. The shipped seed set is African; the schema is not, and takes an Ayurvedic, Amazonian, Chinese or European *materia medica* unchanged. Artemisinin, from a Chinese fever remedy, proved a traditional plant can become a first-line therapy. → [05-workflows.md](docs/05-workflows.md) |
 
 ## The one rule that prevents the characteristic failure
 
@@ -160,7 +174,7 @@ makes the rest credible. → [01-scope.md](docs/01-scope.md)
 | **Herb to lead** | A plant + a traditional use | Constituents, likely targets, improved analogues, an extraction plan |
 | **Phage matching** | A clinical isolate | A ranked phage cocktail to isolate and test |
 | **CRISPR design** | A resistance gene | Validated guides, with delivery named as the unsolved part |
-| **Epitope design** | A pathogen proteome | Vaccine candidates checked against *African* HLA frequencies |
+| **Epitope design** | A pathogen proteome | Vaccine candidates checked against *your* population's HLA frequencies, not only European reference panels |
 | **Dosing** | A compound + molecular weight | A dilution series, stock solution, DMSO check, and the mass to weigh out |
 | **Derivatives** | A compound + its defect | Scaffold-preserving medicinal-chemistry moves |
 | **Mass production** | A dose and a target price | Campaign tonnage, starting material, implied cost per kg |
@@ -227,8 +241,9 @@ protection is worth the longer licence file, and it is what institutional
 legal teams want to see before they adopt.
 
 **Docs and curated data: CC BY-SA 4.0.** Share-alike here, not on the code: a
-derived *dataset* of African plant and pathogen knowledge should stay open,
-and attribution through to source communities is a governance requirement
+derived *dataset* of plant and pathogen knowledge should stay open, and
+attribution through to the source communities — wherever they are — is a
+governance requirement
 ([08-governance.md](docs/08-governance.md)), not a preference.
 
 One known trade-off, recorded rather than hidden: Apache-2.0 is incompatible

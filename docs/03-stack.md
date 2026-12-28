@@ -170,6 +170,23 @@ When none is available the job is not attempted: the caller gets
 `ran: False`, the reason, and what to install. A stack trace helps nobody,
 and the node is explicitly useful without any of this.
 
+**Containers always run with `--init`.** This is not a tuning flag. Many
+BioContainers images start the tool through a shell wrapper that forks the
+real binary and waits for it. With no init process that wrapper becomes PID 1
+inside the container, and PID 1 does not reap orphaned children: the binary
+finishes, becomes a zombie, and the container sits there until the timeout
+fires. Measured with `autodock-vina`: **ten minutes of a container that looked
+busy and had already finished, against 22 seconds with `--init`.** The failure
+mode is indistinguishable from a slow calculation, which is exactly why it is
+written down here and asserted in the test suite.
+
+**Pin images by digest, and pull before you trust a tag.** BioContainers tags
+are generated and look guessable; they are not. `autodock-vina:1.2.5--h4ac6f70_1`
+is a perfectly plausible tag that was never built. A wrong tag fails at run
+time, deep inside a workflow, long after the researcher asked for a result.
+Query `https://quay.io/api/v1/repository/biocontainers/<tool>/tag/`, pull it,
+then record the digest. The newest Vina on BioContainers is 1.1.2, not 1.2.x.
+
 ## Scientific tools we orchestrate and never reimplement
 
 Writing any of these yourself is the single easiest way to kill this project.

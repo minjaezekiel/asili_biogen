@@ -25,11 +25,27 @@ from pathlib import Path
 
 from . import chem, runner
 
-#: BioContainers ships Vina. Pin by digest in production: an unpinned tag is
-#: not reproducible, and docs/00-principles.md calls reproducibility a
-#: principle rather than an aspiration.
-VINA_IMAGE = "quay.io/biocontainers/autodock-vina:1.2.5--h4ac6f70_1"
-OBABEL_IMAGE = "quay.io/biocontainers/openbabel:3.1.1--hd82dd0f_7"
+#: BioContainers images, pinned by digest. A tag can be re-pushed; a digest
+#: cannot, and docs/00-principles.md calls reproducibility a principle rather
+#: than an aspiration. The human-readable tag each digest resolved from is in
+#: the comment beside it, because a bare sha256 tells a reader nothing.
+#:
+#: These digests were verified by pulling them. Do not edit them from a
+#: catalogue listing without pulling first: BioContainers tags are generated,
+#: and a plausible-looking tag that was never built fails only at run time,
+#: deep inside a workflow, long after the user asked for a docking run.
+#:
+#: 1.1.2 is the newest AutoDock Vina on BioContainers. Upstream is at 1.2.x;
+#: if a 1.2 image appears, the flags used in dock() are unchanged between the
+#: two, so only these constants need to move.
+VINA_IMAGE = (  # autodock-vina:1.1.2--h9ee0642_3
+    "quay.io/biocontainers/autodock-vina"
+    "@sha256:a60cdd1216f989f42741917855a29fc95f025373c261b8569c95d727631a5a19"
+)
+OBABEL_IMAGE = (  # openbabel:3.1.1
+    "quay.io/biocontainers/openbabel"
+    "@sha256:16ef13f4e58b426cea910004b827933640bd05722b45cfe44c173cf9a3315564"
+)
 
 #: HETATM residues that are never the ligand of interest: solvent, buffer and
 #: common crystallisation additives. Centring a box on a sulfate ion because

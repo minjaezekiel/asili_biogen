@@ -107,7 +107,15 @@ def _command(
         cmd += ["--pwd", workdir, f"docker://{image}"]
         return cmd + args
 
-    cmd = [runtime, "run", "--rm"]
+    # --init is not optional. Many BioContainers images launch the tool
+    # through a shell wrapper that forks the real binary and waits. Without
+    # an init process that wrapper becomes PID 1, which does not reap its
+    # children, so the finished binary stays a zombie and the container
+    # hangs until the timeout fires. Observed with autodock-vina: ten
+    # minutes of apparent work and no output, versus 22 seconds with --init.
+    # The hang looks exactly like a slow computation, which is why it is
+    # worth a comment this long.
+    cmd = [runtime, "run", "--rm", "--init"]
     for host, guest in mounts.items():
         cmd += ["-v", f"{host}:{guest}"]
     cmd += ["-w", workdir, image]
