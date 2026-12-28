@@ -13,7 +13,7 @@ comes from. Joined to *bio*: the study of origins. Fitting twice over, for a
 platform whose two raw materials are the genomes of living things and the plant
 knowledge Africa has carried for generations.
 
-> **Licence:** MIT · **Package:** `asili` · **Status:** Phase 1 in progress —
+> **Licence:** Apache-2.0 · **Package:** `asili` · **Status:** Phase 1 in progress —
 > the store, the evidence ladder, the ethnobotany seed and the CLI run today;
 > the science engines are specified and not yet built.
 
@@ -219,17 +219,20 @@ why losing the agent offline costs convenience and no capability.
 
 ## Licence
 
-**Code: MIT.** The most permissive common licence — use it, fork it, sell what
-you build with it, no obligations back. Chosen so that nothing stands between a
-person and contributing, and consistent with Boltz-2, our default structure
-model, which is also MIT.
+**Code: Apache-2.0.** Permissive — use it, fork it, sell what you build with
+it. Chosen over MIT for the **express patent grant**: every contributor grants
+a patent licence to every user, and anyone who sues over a patent in this code
+loses their own licence to it. In a field whose endgame is patents, that
+protection is worth the longer licence file, and it is what institutional
+legal teams want to see before they adopt.
 
 **Docs and curated data: CC BY-SA 4.0.** Share-alike here, not on the code: a
 derived *dataset* of African plant and pathogen knowledge should stay open,
 and attribution through to source communities is a governance requirement
 ([08-governance.md](docs/08-governance.md)), not a preference.
 
-One known trade-off, recorded rather than hidden: MIT carries no express patent
-grant, where Apache-2.0 does. In a domain whose endgame is patents, that grant
-has real value for contributors and downstream users. Reconsider if the project
-ever takes corporate contributions at scale.
+One known trade-off, recorded rather than hidden: Apache-2.0 is incompatible
+with **GPLv2-only** code. It is fine with GPLv3, and largely moot here because
+scientific tools are *invoked* as containers rather than linked
+([docs/03-stack.md](docs/03-stack.md)) — it would only bite if a GPLv2-only
+library had to be linked into Asili itself.

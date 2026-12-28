@@ -1,7 +1,12 @@
 # Contributing
 
-MIT licensed. No copyright assignment, no CLA. Sign off your commits
+Apache-2.0 licensed. No copyright assignment, no CLA. Sign off your commits
 (`git commit -s`) to certify the [DCO](https://developercertificate.org/).
+
+Contributing under Apache-2.0 means you grant a patent licence covering your
+contribution, alongside the copyright licence. That is the point of the
+licence and the reason it was chosen over MIT: it protects everyone
+downstream, including you.
 
 ## Run it
 

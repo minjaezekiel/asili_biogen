@@ -1,0 +1,34 @@
+Asili Biogen
+Copyright 2026 Asili Biogen contributors
+
+This product includes software developed by the Asili Biogen contributors.
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may not
+use this file except in compliance with the License. You may obtain a copy of
+the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+License for the specific language governing permissions and limitations
+under the License.
+
+--------------------------------------------------------------------------
+
+Documentation and curated data are licensed separately, under
+Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0).
+This covers docs/ and data/, including the ethnobotany records.
+
+Share-alike applies to the data and not to the code, deliberately: a derived
+dataset of African plant and pathogen knowledge should stay open, and
+attribution through to source communities is a governance requirement rather
+than a courtesy. See docs/08-governance.md.
+
+--------------------------------------------------------------------------
+
+Third-party components are not redistributed by this project. Scientific
+tools are invoked as containers or optional dependencies and remain under
+their own licences; each source module in asili/sources/ declares the licence
+of the data it mirrors. See docs/00-principles.md and docs/04-data.md.

@@ -8,13 +8,13 @@ version = "0.1.0"
 description = "Open drug-discovery infrastructure for African pathogens and medicinal plants"
 readme = "README.md"
 requires-python = ">=3.10"
-license = "MIT"
+license = "Apache-2.0"
 keywords = ["bioinformatics", "drug-discovery", "ethnobotany", "africa", "natural-products"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Science/Research",
   "Topic :: Scientific/Engineering :: Bio-Informatics",
-  "License :: OSI Approved :: MIT License",
+  "License :: OSI Approved :: Apache Software License",
 ]
 # ponytail: one dependency. The seed data is YAML because ethnobotanists review
 # it by pull request, and JSON is hostile to that. Everything else is stdlib.

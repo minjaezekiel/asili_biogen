@@ -32,7 +32,7 @@ to a shared, consent-governed calibration set. A hundred labs each contributing
 forty results is a better dataset than one partner contributing two hundred,
 and open source is the only way to reach a hundred labs.
 
-> **Demo:** a public repo under MIT that a stranger clones, runs, and
+> **Demo:** a public repo under Apache-2.0 that a stranger clones, runs, and
 > gets a real answer from in under thirty minutes.
 > **Kill:** none. Shipped code that works is not a failure mode.
 
@@ -48,24 +48,27 @@ and open source is the only way to reach a hundred labs.
 - **Reproducibility becomes the headline feature.** Pinned container digests
   and citable dataset releases ([09-nodes.md](09-nodes.md)) matter far more
   when users are strangers who cannot ask you what version you ran.
-- **Governance can no longer rely on the licence.** MIT has no field-of-use
-  restriction, by design, and adding one would make it non-free and kill
-  adoption. So the dual-use gates in
+- **Governance can no longer rely on the licence.** Apache-2.0 has no
+  field-of-use restriction, by design, and adding one would make it non-free
+  and kill adoption. So the dual-use gates in
   [08-governance.md](08-governance.md) must be **technical defaults in the
   code** and **norms in the community**, not terms in a file. Ship them on by
   default, document why, and make disabling them a deliberate, logged act.
-- **MIT is the pick.** Maximum permissiveness and the shortest distance
-  between a stranger and a pull request; it also matches Boltz-2, the default
-  structure model. The trade-off, recorded honestly: MIT has no express patent
-  grant where Apache-2.0 does, which matters in a domain whose endgame is
-  patents. GPL was never a candidate — it would deter the institutional and
-  pharmaceutical users who need to link this into private pipelines.
+- **Apache-2.0 is the pick.** Permissive, so a stranger can use and
+  commercialise it freely, but with an **express patent grant** and patent
+  retaliation, which MIT lacks. That matters in a domain whose endgame is
+  patents, and it is what institutional legal teams look for. Relicensed from
+  MIT early and deliberately: with effectively one copyright holder the change
+  costs nothing, whereas after a year of outside contributions it needs every
+  contributor's agreement and often never happens. GPL was never a candidate —
+  it would deter the institutional and pharmaceutical users who need to link
+  this into private pipelines.
 
 ### Repo hygiene that decides whether strangers stay
 
 Cheap, and the difference between a repo people use and one they bookmark:
 
-`LICENSE` (MIT) · `NOTICE` · `CONTRIBUTING.md` · `CODE_OF_CONDUCT.md` ·
+`LICENSE` (Apache-2.0) · `NOTICE` · `NOTICE` · `CONTRIBUTING.md` · `CODE_OF_CONDUCT.md` ·
 DCO sign-off rather than a CLA (lower friction, no copyright assignment) ·
 a `good-first-issue` label with five real ones · CI that runs the known-answer
 tests on every PR · and a `CITATION.cff`, because your users are academics and
@@ -233,7 +236,7 @@ approval and its own node**, once Phases 0–4 have shown the machinery works.
 
 | Phase | Weeks | Output |
 |---|---|---|
-| 0 Ship it | — | Public MIT repo, runnable by a stranger |
+| 0 Ship it | — | Public Apache-2.0 repo, runnable by a stranger |
 | 1 Library node | 4–6 | Offline mirror + search |
 | 2 Targets | 6–8 | W1, known-answer tested |
 | 3 Screening | 8–10 | W2 + enrichment harness |

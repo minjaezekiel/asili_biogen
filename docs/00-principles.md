@@ -46,7 +46,7 @@ exists to deliver.**
 | **AlphaFold DB** (the 200M predicted structures) | CC-BY-4.0 | Fine — mirror freely. Distinct from AF3 the model |
 | **ESMFold / ESM-2** | MIT | Fine — fast fallback |
 | RDKit, AutoDock Vina, REINVENT4, GROMACS, OpenMM, Nextflow, nf-core, Snakemake | BSD / Apache-2.0 / LGPL / MIT | Fine |
-| **Asili Biogen itself** | MIT | Anyone may use, fork and commercialise it, including African institutions after the donors leave — which is the point of this principle |
+| **Asili Biogen itself** | Apache-2.0 | Anyone may use, fork and commercialise it, including African institutions after the donors leave — which is the point of this principle. The patent grant protects them specifically: a contributor cannot later assert a patent against the users of code they contributed |
 | **CARD** | Free academic; separate commercial licence | Flagged — usable, not bundled |
 | **DrugBank** | Open subset; full data paid | Open subset only |
 | **GISAID** | Access agreement, no redistribution | Supported, never bundled |

@@ -9,7 +9,7 @@ abstract: >-
   agent can run a discovery campaign under human governance.
 authors:
   - name: "Asili Biogen contributors"
-license: MIT
+license: Apache-2.0
 repository-code: "https://github.com/asili-biogen/asili"
 keywords:
   - bioinformatics
