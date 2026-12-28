@@ -49,6 +49,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("question")
     p.add_argument("--model", default="qwen3:8b", help="an Ollama model with tool support")
     p.add_argument("--host", default="http://localhost:11434")
+    p.add_argument("--timeout", type=int, default=900,
+                   help="seconds to wait per model reply (default 900)")
     p.add_argument("--report", metavar="FILE.html",
                    help="write a printable report of the answer")
 
@@ -144,7 +146,8 @@ def _dispatch(args, con) -> int:
         from . import agent, report as rep
         print(f"asking {args.model} ...")
         try:
-            out = agent.ask(con, args.question, model=args.model, host=args.host)
+            out = agent.ask(con, args.question, model=args.model,
+                            host=args.host, timeout=args.timeout)
         except RuntimeError as exc:
             print(exc, file=sys.stderr)
             return 1

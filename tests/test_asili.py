@@ -142,10 +142,11 @@ def test_agent_loop_executes_tools_and_stops(con):
         return scripted[len(seen) - 1]
 
     real, agent._post = agent._post, fake_post
+    real_avail, agent.available = agent.available, lambda host="": []
     try:
         out = agent.ask(con, "tell me about Prunus africana", verbose=False)
     finally:
-        agent._post = real
+        agent._post, agent.available = real, real_avail
 
     assert out["trace"][0]["tool"] == "get_plant"
     assert out["trace"][0]["result"]["species"] == "Prunus africana"
@@ -169,13 +170,48 @@ def test_agent_survives_a_bad_tool_call(con):
         return scripted[n[0] - 1]
 
     real, agent._post = agent._post, fake_post
+    real_avail, agent.available = agent.available, lambda host="": []
     try:
         out = agent.ask(con, "break it", verbose=False)
     finally:
-        agent._post = real
+        agent._post, agent.available = real, real_avail
     # the error is reported to the model, never raised at the user
     assert "error" in out["trace"][0]["result"]
     assert out["answer"] == "I could not do that."
+
+
+def test_timeout_becomes_advice_not_a_traceback(con):
+    """A socket timeout is not wrapped in URLError. It used to escape raw."""
+    from asili import agent
+
+    def fake_post(url, payload, timeout=900):
+        raise TimeoutError("timed out")
+
+    real, agent._post = agent._post, fake_post
+    real_avail, agent.available = agent.available, lambda host="": []
+    try:
+        agent.ask(con, "anything", verbose=False)
+    except RuntimeError as exc:
+        assert "did not answer within" in str(exc)
+        assert "smaller model" in str(exc), "no actionable suggestion"
+    except TimeoutError:
+        raise AssertionError("raw TimeoutError reached the user")
+    finally:
+        agent._post, agent.available = real, real_avail
+
+
+def test_unknown_model_fails_before_waiting(con):
+    from asili import agent
+    real = agent.available
+    agent.available = lambda host="": ["llama3.2:3b"]
+    try:
+        agent.ask(con, "x", model="not-installed", verbose=False)
+    except RuntimeError as exc:
+        assert "not installed" in str(exc) and "llama3.2:3b" in str(exc)
+    else:
+        raise AssertionError("accepted a model that is not installed")
+    finally:
+        agent.available = real
 
 
 if __name__ == "__main__":

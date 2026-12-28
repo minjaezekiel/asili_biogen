@@ -34,7 +34,12 @@ Rules you must follow:
 """
 
 
-def _post(url: str, payload: dict, timeout: int = 300) -> dict:
+#: Generous by design. A large local model loading cold can take minutes to
+#: produce a first token, and a timeout here reads to the user as a crash.
+DEFAULT_TIMEOUT = 900
+
+
+def _post(url: str, payload: dict, timeout: int = DEFAULT_TIMEOUT) -> dict:
     req = urllib.request.Request(
         url, data=json.dumps(payload).encode(),
         headers={"Content-Type": "application/json"})
@@ -53,9 +58,18 @@ def available(host: str = "http://localhost:11434") -> list[str]:
 
 def ask(con, question: str, model: str = "qwen3:8b",
         host: str = "http://localhost:11434", max_rounds: int = 8,
-        verbose: bool = True) -> dict:
+        verbose: bool = True, timeout: int = DEFAULT_TIMEOUT) -> dict:
     """Run a question to completion. Returns the answer and the full trace."""
     from .web import call_tool
+
+    installed = available(host)
+    if installed and model not in installed:
+        raise RuntimeError(
+            f"model {model!r} is not installed. You have: "
+            f"{', '.join(installed)}\n"
+            f"Pull it with `ollama pull {model}`, or pass --model with one of "
+            f"the above. Smaller models answer faster; the model must support "
+            f"tool calling.")
 
     tools = [{"type": "function",
               "function": {"name": t["name"], "description": t["description"],
@@ -69,8 +83,22 @@ def ask(con, question: str, model: str = "qwen3:8b",
         try:
             resp = _post(f"{host}/api/chat",
                          {"model": model, "messages": messages,
-                          "tools": tools, "stream": False})
-        except urllib.error.URLError as exc:
+                          "tools": tools, "stream": False}, timeout=timeout)
+        except TimeoutError as exc:
+            # socket timeouts are NOT wrapped in URLError on this path
+            raise RuntimeError(
+                f"{model} did not answer within {timeout}s.\n"
+                f"  - a large model loading cold can take several minutes; "
+                f"try again, or raise --timeout\n"
+                f"  - or use a smaller model: --model llama3.2:3b\n"
+                f"  - check it is loading: `ollama ps`") from exc
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode(errors="replace")[:300]
+            raise RuntimeError(
+                f"the model server rejected the request ({exc.code}): {detail}\n"
+                f"If it mentions tools, this model does not support tool "
+                f"calling. Try --model qwen3:8b or llama3.1:8b.") from exc
+        except (urllib.error.URLError, OSError) as exc:
             raise RuntimeError(
                 f"cannot reach a local model at {host}. Is Ollama running? "
                 f"Start it with `ollama serve` and pull a tool-capable model, "
