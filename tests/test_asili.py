@@ -1267,6 +1267,76 @@ def test_fasta_survives_the_state_real_files_arrive_in():
     assert g.read_fasta("") == []
 
 
+def test_a_live_server_refuses_abuse_without_falling_over():
+    """Start the real server and send it the things that broke it.
+
+    These are regressions from a stress test against a running node, so
+    they are checked against a running node rather than against the
+    handler in isolation -- the bugs were in how the socket and the
+    header interact, which a unit test of the method would have missed.
+
+    The thread-exhaustion case is the one that mattered: a client that
+    announces a large Content-Length and sends nothing held a worker
+    thread for ever. That is not reproduced here because waiting out the
+    60-second timeout would make the suite useless; the size cap below
+    is the half that can be checked quickly, and the timeout is asserted
+    as a value.
+    """
+    import socket
+    import threading
+    from http.server import ThreadingHTTPServer
+
+    from asili import web
+
+    assert web.Handler.timeout and web.Handler.timeout <= 120, (
+        "a request with no timeout can hold a worker thread for ever"
+    )
+
+    web.Handler.db = ":memory:"
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), web.Handler)
+    port = httpd.server_address[1]
+    t = threading.Thread(target=httpd.serve_forever, daemon=True)
+    t.start()
+    try:
+
+        def raw(payload, timeout=10):
+            s = socket.create_connection(("127.0.0.1", port), timeout=timeout)
+            try:
+                s.sendall(payload)
+                return s.recv(200).split(b"\r\n")[0].decode(errors="replace")
+            finally:
+                s.close()
+
+        # A body larger than the cap is refused at once, without the
+        # server trying to allocate it.
+        huge = web.Handler.MAX_BODY + 1
+        line = raw(
+            f"POST /api/call HTTP/1.1\r\nHost: x\r\n"
+            f"Content-Length: {huge}\r\n\r\n".encode()
+        )
+        assert "413" in line, line
+
+        # Malformed and hostile requests are answered, never dropped.
+        for payload, expect in [
+            (
+                b"POST /api/call HTTP/1.1\r\nHost: x\r\nContent-Length: abc\r\n\r\n",
+                "400",
+            ),
+            (b"GET /report/blob/" + b"z" * 64 + b" HTTP/1.1\r\nHost: x\r\n\r\n", "400"),
+            (b"GET /../../../etc/passwd HTTP/1.1\r\nHost: x\r\n\r\n", "404"),
+            (b"GET /" + b"a" * 9000 + b" HTTP/1.1\r\nHost: x\r\n\r\n", "404"),
+        ]:
+            line = raw(payload)
+            assert expect in line, (payload[:40], line)
+
+        # And it is still serving afterwards.
+        line = raw(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+        assert "200" in line, line
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
 def test_the_page_script_survives_being_a_python_string():
     """PAGE is a plain string, so Python eats single backslashes in it.
 

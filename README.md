@@ -200,6 +200,50 @@ the same URL and can be cited.
 
 > `http://localhost:8787/report/Artemisia annua`
 
+## A worked example: a bacterial target, start to PDF
+
+**[docs/examples/inha-tb-virtual-screen.pdf](docs/examples/inha-tb-virtual-screen.pdf)**
+— four pages, two vector charts, produced by this software and printed
+from a browser. Not a mock-up and not a template: the structure was
+fetched live, the molecules were really docked, and the numbers in it are
+the numbers that came out.
+
+The target is *Mycobacterium tuberculosis* InhA (enoyl-ACP reductase), the
+enzyme isoniazid attacks. Tuberculosis killed about 1.25 million people in
+2023. Thirteen molecules scored, one deliberately broken SMILES recorded
+as a failure rather than dropped, 338 seconds on a laptop.
+
+| | |
+|---|---|
+| Best scoring | genz-10850, −8.0 kcal/mol |
+| Known binders in the top 3 | 3 of 3 |
+| ROC-AUC | 0.8875 — *and the report says why that number is optimistic* |
+
+The most useful thing in it is a result that looks wrong. **Isoniazid, the
+actual drug for this target, ranks eighth** — below vanillin and
+paracetamol. That is the correct answer. Isoniazid is a prodrug: it is
+inert against InhA until KatG oxidises it, and what inhibits the enzyme is
+the isoniazid–NAD adduct formed in the cell. Docking the parent molecule
+asks "does this shape fit this pocket", and the honest answer is: poorly.
+A ranking that had put it first would have been right by accident. The
+report says so, in a section of its own, instead of quietly omitting the
+row.
+
+Reproduce it, both steps, about five minutes and a container runtime:
+
+```bash
+python docs/examples/run_inha_screen.py     # fetch InhA, dock 14 molecules
+python docs/examples/make_inha_report.py    # compose the report
+# open inha_report.html, press Print, choose Save as PDF
+```
+
+That is the entire PDF path. No WeasyPrint, no wkhtmltopdf, no Cairo and
+Pango to install on Windows — every machine already has a browser, and a
+browser is a better print engine than anything this project could ship. An
+AI agent produces the identical file by calling `write_report` over MCP;
+the script above is the same call with the prose written by hand so you
+can read it.
+
 ## The thesis in one paragraph
 
 Drug discovery is concentrated in a handful of well-funded institutions, while

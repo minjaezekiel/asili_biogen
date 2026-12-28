@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>InhA (M. tuberculosis): virtual screen of 14 molecules</title><style>
+:root { --ink:#1a1a1a; --mute:#6b6b6b; --rule:#e0ded9; --warn:#8a5a00;
+        --stop:#8a1f11; --paper:#fffdf9; }
+* { box-sizing:border-box; }
+body { max-width:46rem; margin:0 auto; padding:3rem 1.5rem 6rem;
+       font:16px/1.65 Georgia,'Iowan Old Style',serif; color:var(--ink);
+       background:var(--paper); }
+h1 { font-size:1.9rem; line-height:1.2; margin:0 0 .3rem; }
+h2 { font-size:1.15rem; margin:2.6rem 0 .8rem; padding-bottom:.3rem;
+     border-bottom:1px solid var(--rule); font-weight:600; }
+h3 { font-size:1rem; margin:1.6rem 0 .4rem; font-weight:600; }
+.sub { color:var(--mute); font-size:.9rem; margin:0 0 2rem; }
+p, li { margin:0 0 .8rem; }
+ul { padding-left:1.1rem; }
+table { width:100%; border-collapse:collapse; margin:1rem 0; font-size:.92rem; }
+th, td { text-align:left; padding:.45rem .6rem; border-bottom:1px solid var(--rule);
+         vertical-align:top; }
+th { font-weight:600; color:var(--mute); font-size:.8rem;
+     text-transform:uppercase; letter-spacing:.04em; }
+.tier { display:inline-block; min-width:1.9rem; text-align:center;
+        padding:.1rem .35rem; border:1px solid var(--rule); border-radius:3px;
+        font:600 .75rem/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;
+        background:#fff; }
+.tier.C { border-color:var(--warn); color:var(--warn); }
+.note { border-left:3px solid var(--rule); padding:.6rem 0 .6rem 1rem;
+        margin:1.2rem 0; color:var(--mute); font-size:.93rem; }
+.note.warn { border-color:var(--warn); color:var(--warn); }
+.note.stop { border-color:var(--stop); color:var(--stop); }
+.prov { font:.8rem/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;
+        color:var(--mute); white-space:pre-wrap; word-break:break-word; }
+.noprint { margin:2rem 0; }
+.fig { margin:1.6rem 0; padding:0; break-inside:avoid; page-break-inside:avoid; }
+.fig figcaption { color:var(--mute); font-size:.85rem; text-align:center;
+                  margin-top:.4rem; }
+.fig svg { border:1px solid var(--rule); border-radius:3px; }
+button { font:inherit; font-size:.9rem; padding:.5rem 1.1rem; cursor:pointer;
+         border:1px solid var(--ink); background:var(--ink); color:#fff;
+         border-radius:4px; }
+@media print {
+  @page { margin:18mm 16mm; }
+  body { max-width:none; padding:0; background:#fff; font-size:11pt; }
+  .noprint { display:none !important; }
+  h2 { break-after:avoid; } h3 { break-after:avoid; }
+  table, .note { break-inside:avoid; }
+  a[href^="http"]::after { content:" (" attr(href) ")"; font-size:.8em;
+                           color:var(--mute); }
+}
+</style></head>
+<body>
+<h1>InhA (M. tuberculosis): virtual screen of 14 molecules</h1>
+<p class="sub">Asili Biogen node · 2026-12-29 · Asili Biogen</p>
+<div class="noprint"><button onclick="window.print()">Print or save as PDF</button></div>
+<h2>Question</h2>
+<p>Which of these molecules are predicted to bind InhA, the isoniazid target, and how much should that be trusted?</p>
+<div class="note warn">Every claim in this report carries an evidence tier. C means a computational prediction with no experimental evidence behind it, and is a different kind of claim from E0-E4, not a lower grade. Nothing here is a clinical recommendation.</div>
+<h2>Summary</h2>
+<p>Fourteen molecules were docked against Mycobacterium tuberculosis enoyl-ACP reductase (InhA, PDB 4R9S), the target of isoniazid. 13 were scored and 1 failed to prepare. The five known InhA binders recovered a ROC-AUC of 0.8875. Every molecule submitted is listed below, including the one that failed.</p>
+<h2>Why this target</h2>
+<p>Tuberculosis killed an estimated 1.25 million people in 2023. InhA catalyses the last step of mycolic acid synthesis in the M. tuberculosis cell wall. It is the target of isoniazid, a first-line drug since 1952, and resistance to isoniazid is most often a katG mutation that blocks the prodrug&#x27;s activation rather than a change in InhA itself -- which is precisely why a molecule binding InhA directly, needing no activation, is worth looking for.</p>
+<h2>What was done</h2>
+<p>The structure was fetched live from the RCSB PDB and stored by content hash. The docking box was centred automatically on the bound NAD cofactor rather than on the whole protein. The receptor was stripped of waters and heteroatoms and converted once; each ligand was prepared and docked with AutoDock Vina 1.1.2 in a container pinned by digest, at exhaustiveness 8.</p>
+<figure class="fig"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 276" width="100%" role="img" aria-label="Every molecule, ranked" style="max-width:560px;display:block;margin:1.2rem auto;font-family:Georgia,serif"><title>Every molecule, ranked</title><rect x="0" y="0" width="560" height="276" fill="#fff"/><text x="280.0" y="26" text-anchor="middle" font-size="14" font-weight="600" fill="#1a1a1a">Every molecule, ranked</text><text x="142" y="55" text-anchor="end" font-size="10" fill="#1a1a1a" font-weight='600'>▸ genz-10850</text><rect x="150" y="47" width="335.2" height="10" fill="#8a1f11"/><text x="490.2" y="55" font-size="9" fill="#9a968e">-8</text><text x="142" y="71" text-anchor="end" font-size="10" fill="#1a1a1a" font-weight='600'>▸ hexachlorophene</text><rect x="150" y="63" width="314.2" height="10" fill="#8a1f11"/><text x="469.2" y="71" font-size="9" fill="#9a968e">-7.5</text><text x="142" y="87" text-anchor="end" font-size="10" fill="#1a1a1a" font-weight='600'>▸ triclosan</text><rect x="150" y="79" width="310.0" height="10" fill="#8a1f11"/><text x="465.0" y="87" font-size="9" fill="#9a968e">-7.4</text><text x="142" y="103" text-anchor="end" font-size="10" fill="#1a1a1a">salicylic acid</text><rect x="150" y="95" width="272.3" height="10" fill="#9a968e"/><text x="427.3" y="103" font-size="9" fill="#9a968e">-6.5</text><text x="142" y="119" text-anchor="end" font-size="10" fill="#1a1a1a" font-weight='600'>▸ ethionamide</text><rect x="150" y="111" width="264.0" height="10" fill="#8a1f11"/><text x="419.0" y="119" font-size="9" fill="#9a968e">-6.3</text><text x="142" y="135" text-anchor="end" font-size="10" fill="#1a1a1a">vanillin</text><rect x="150" y="127" width="259.8" height="10" fill="#9a968e"/><text x="414.8" y="135" font-size="9" fill="#9a968e">-6.2</text><text x="142" y="151" text-anchor="end" font-size="10" fill="#1a1a1a">paracetamol</text><rect x="150" y="143" width="251.4" height="10" fill="#9a968e"/><text x="406.4" y="151" font-size="9" fill="#9a968e">-6</text><text x="142" y="167" text-anchor="end" font-size="10" fill="#1a1a1a" font-weight='600'>▸ isoniazid</text><rect x="150" y="159" width="247.2" height="10" fill="#8a1f11"/><text x="402.2" y="167" font-size="9" fill="#9a968e">-5.9</text><text x="142" y="183" text-anchor="end" font-size="10" fill="#1a1a1a">caffeine</text><rect x="150" y="175" width="247.2" height="10" fill="#9a968e"/><text x="402.2" y="183" font-size="9" fill="#9a968e">-5.9</text><text x="142" y="199" text-anchor="end" font-size="10" fill="#1a1a1a">nicotinamide</text><rect x="150" y="191" width="243.0" height="10" fill="#9a968e"/><text x="398.0" y="199" font-size="9" fill="#9a968e">-5.8</text><text x="142" y="215" text-anchor="end" font-size="10" fill="#1a1a1a">glucose</text><rect x="150" y="207" width="205.3" height="10" fill="#9a968e"/><text x="360.3" y="215" font-size="9" fill="#9a968e">-4.9</text><text x="142" y="231" text-anchor="end" font-size="10" fill="#1a1a1a">glycine</text><rect x="150" y="223" width="134.1" height="10" fill="#9a968e"/><text x="289.1" y="231" font-size="9" fill="#9a968e">-3.2</text><text x="142" y="247" text-anchor="end" font-size="10" fill="#1a1a1a">urea</text><rect x="150" y="239" width="125.7" height="10" fill="#9a968e"/><text x="280.7" y="247" font-size="9" fill="#9a968e">-3</text><text x="280.0" y="270" text-anchor="middle" font-size="10" fill="#9a968e">best -8 to -3 kcal/mol; more negative is better</text><text x="150" y="36" font-size="10" fill="#8a1f11">▸ marked: known actives</text></svg><figcaption>Lower is better. Known InhA binders marked. Nothing is omitted: this is the full submitted set minus the one molecule that failed to prepare, which is listed separately.</figcaption></figure>
+<figure class="fig"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 372 392" width="100%" role="img" aria-label="Did the ranking separate binders from non-binders?" style="max-width:372px;display:block;margin:1.2rem auto;font-family:Georgia,serif"><title>Did the ranking separate binders from non-binders?</title><rect x="0" y="0" width="372" height="392" fill="#fff"/><text x="186.0" y="26" text-anchor="middle" font-size="14" font-weight="600" fill="#1a1a1a">Did the ranking separate binders from non-binders?</text><text x="202.0" y="384" text-anchor="middle" font-size="11" fill="#1a1a1a">false positive rate</text><text x="14" y="194.0" text-anchor="middle" font-size="11" fill="#1a1a1a" transform="rotate(-90 14 194.0)">true positive rate</text><line x1="52" y1="344" x2="352" y2="44" stroke="#9a968e" stroke-width="1" stroke-dasharray="4 3"/><text x="348" y="58" text-anchor="end" font-size="9" fill="#9a968e">chance</text><polyline fill="none" stroke="#8a1f11" stroke-width="2" points="52.0,344.0 52.0,284.0 52.0,224.0 52.0,164.0 89.5,164.0 89.5,104.0 127.0,104.0 164.5,104.0 202.0,104.0 202.0,44.0 239.5,44.0 277.0,44.0 314.5,44.0 352.0,44.0"/><text x="60" y="60" font-size="11" font-weight="600" fill="#1a1a1a">AUC 0.887</text><text x="52.0" y="359" text-anchor="middle" font-size="9" fill="#9a968e">0</text><text x="45" y="347.0" text-anchor="end" font-size="9" fill="#9a968e">0</text><text x="202.0" y="359" text-anchor="middle" font-size="9" fill="#9a968e">0.5</text><text x="45" y="197.0" text-anchor="end" font-size="9" fill="#9a968e">0.5</text><text x="352.0" y="359" text-anchor="middle" font-size="9" fill="#9a968e">1</text><text x="45" y="47.0" text-anchor="end" font-size="9" fill="#9a968e">1</text><rect x="52" y="44" width="300" height="300" fill="none" stroke="#1a1a1a" stroke-width="1.2"/></svg><figcaption>ROC-AUC 0.8875. With five actives in 13 molecules this is a wiring check, not a benchmark.</figcaption></figure>
+<h2>Failures, not hidden</h2>
+<table><thead><tr><th>Molecule</th><th>Why it failed</th></tr></thead><tbody><tr><td>deliberately broken</td><td>not a valid SMILES: &#x27;not-a-smiles&#x27;</td></tr></tbody></table>
+<h2>Isoniazid ranks eighth, and that is the right answer</h2>
+<p>The first-line drug for this target scored -5.9 kcal/mol, below four molecules that are not InhA drugs at all. This is not a failure of the screen; it is the screen being correct about a thing docking cannot do. Isoniazid is a prodrug. It is inert against InhA until the catalase-peroxidase KatG oxidises it, and what actually inhibits the enzyme is the covalent isoniazid-NAD adduct formed in situ. Docking the parent molecule asks whether isoniazid binds InhA, and the honest answer to that question is: poorly. Any ranking that had placed it first would have been right by accident. The practical lesson is the one that matters for every screen run here -- a docking score answers &#x27;does this shape fit this pocket&#x27;, and it knows nothing about activation, covalent chemistry, uptake or efflux.</p>
+<div class="note stop">Every score here is tier C: a computational prediction with no experiment behind it. A docking score is not an affinity and it is not a cure. The actives here are large chlorinated aromatics and the decoys are small polar metabolites, so molecular weight alone separates much of this set -- the ROC-AUC above is therefore optimistic and must not be quoted as this platform&#x27;s selectivity. Nothing in this report is medical advice, and no molecule here has been tested against M. tuberculosis in any laboratory.</div>
+<h2>What a laboratory would do next</h2>
+<p>Confirm the top-ranked molecules in an InhA enzyme assay, then whole-cell M. tuberculosis MIC, then a cytotoxicity counter-screen for selectivity index. Results go back in through ingest_plate, which gates them on Z-prime before they are recorded at tier E1. Only then has anything here earned the word evidence.</p>
+<h2>Evidence ladder</h2>
+<table><thead><tr><th>Tier</th><th>Meaning</th></tr></thead><tbody><tr><td><span class="tier" title="Traditional or ethnobotanical use reported only">E0</span></td><td>Traditional or ethnobotanical use reported only</td></tr><tr><td><span class="tier" title="In-vitro or biochemical activity published">E1</span></td><td>In-vitro or biochemical activity published</td></tr><tr><td><span class="tier" title="Animal data published">E2</span></td><td>Animal data published</td></tr><tr><td><span class="tier" title="Human clinical trial data published">E3</span></td><td>Human clinical trial data published</td></tr><tr><td><span class="tier" title="Approved or marketed medicine derived">E4</span></td><td>Approved or marketed medicine derived</td></tr><tr><td><span class="tier C" title="Computational prediction, no experimental evidence">C</span></td><td>Computational prediction, no experimental evidence</td></tr></tbody></table>
+<div class="noprint"><button onclick="window.print()">Print or save as PDF</button></div>
+</body></html>

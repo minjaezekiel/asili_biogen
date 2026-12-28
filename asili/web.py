@@ -152,6 +152,24 @@ a{color:var(--accent);}
       <b onclick="demoPlate()">load an example plate</b></p>
     <div id="labout"></div>
   </section>
+  <section id="seq">
+    <h2 class="rep-h">Read a sequence</h2>
+    <p class="spin">Paste DNA, RNA or protein &mdash; FASTA or raw, wrapped
+      and numbered is fine. Or choose a <code>.fasta</code> file; it is read
+      in this page and never leaves your machine.</p>
+    <div class="search">
+      <input type="file" id="fastafile" accept=".fa,.fasta,.fna,.faa,.txt,.seq">
+    </div>
+    <textarea id="seqtext" rows="5" spellcheck="false"
+      placeholder="&gt;my_gene&#10;ATGACCGAACTGGCGCAA..."></textarea>
+    <div class="search">
+      <button onclick="readSeq()">Read it</button>
+      <button class="ghost" onclick="orfSeq()">Find reading frames</button>
+      <b class="hint" onclick="demoSeq()" style="align-self:center">
+        load an example gene</b>
+    </div>
+    <div id="seqout"></div>
+  </section>
   <section id="toolbox">
     <h2 class="rep-h">Everything this node can do</h2>
     <p class="spin">All <span id="ntools">&mdash;</span> tools, with the
@@ -821,6 +839,127 @@ async function runTool(name) {
 }
 loadTools();
 
+// -------------------------------------------------------- sequence view
+//
+// The front of the funnel. Everything else in this node works on any
+// organism already -- docking, screening, the bench loop -- but until
+// there was a way to read a sequence there was no way in from a
+// pathogen's own genome, which is the thing the whole platform is for.
+
+function seqInput() { return document.getElementById('seqtext').value.trim(); }
+
+document.getElementById('fastafile').addEventListener('change', async (ev) => {
+  const f = ev.target.files[0];
+  if (!f) return;
+  try {
+    // A chromosome is tens of megabytes and would wedge the textarea.
+    // Read it, say so, and work from the first part.
+    const text = await f.text();
+    const cut = 400000;
+    document.getElementById('seqtext').value = text.slice(0, cut);
+    if (text.length > cut) {
+      document.getElementById('seqout').innerHTML =
+        `<div class="card err"><p>That file is ${(text.length/1e6).toFixed(1)} MB. `
+        + `The first ${cut/1000} kb was loaded. Whole-chromosome work belongs `
+        + `on the command line, not in a textarea.</p></div>`;
+    }
+  } catch (e) {
+    document.getElementById('seqout').innerHTML =
+      `<div class="card err"><p>Could not read that file: ${esc(e.message)}</p></div>`;
+  }
+});
+
+async function readSeq() {
+  const el = document.getElementById('seqout');
+  const text = seqInput();
+  if (!text) { el.innerHTML = '<p class="spin">Paste a sequence first.</p>'; return; }
+  busyIn(el, 'Reading');
+  const r = await call('read_sequence', {sequence: text});
+  if (failed(r)) { el.innerHTML = ''; return showError(r); }
+  if (!r.read) { el.innerHTML = `<div class="card err"><p>${esc(r.reason)}</p></div>`;
+                 return; }
+  el.innerHTML = r.records.map(rec => {
+    const rows = [['Kind', rec.kind], ['Length', rec.length + ' residues']];
+    if (rec.gc_percent != null) rows.push(['GC content', rec.gc_percent + '%']);
+    if (rec.ambiguous) rows.push(['Unreadable (N)', rec.ambiguous]);
+    const counts = Object.entries(rec.counts)
+      .map(([k, v]) => `${k} ${v}`).join(' &middot; ');
+    return `<div class="card"><h3>${esc(rec.id || 'sequence')}`
+      + `${rec.description ? ' <span class="tdesc">'
+          + esc(rec.description) + '</span>' : ''}</h3>`
+      + `<table>${rows.map(([k, v]) =>
+           `<tr><td>${esc(k)}</td><td>${esc(String(v))}</td></tr>`).join('')}`
+      + `</table><p class="spin">${counts}</p>`
+      // Monospace, in blocks of ten, the way sequence is printed
+      // everywhere -- so a position can be counted off by eye.
+      + `<pre class="seq">${esc(blocks(rec.preview))}`
+      + `${rec.truncated_preview ? '\\n... (first 240 shown)' : ''}</pre></div>`;
+  }).join('');
+}
+
+function blocks(seq, per = 10, perline = 60) {
+  const out = [];
+  for (let i = 0; i < seq.length; i += perline) {
+    const line = seq.slice(i, i + perline);
+    const grouped = line.match(new RegExp('.{1,' + per + '}', 'g')) || [];
+    out.push(String(i + 1).padStart(6, ' ') + '  ' + grouped.join(' '));
+  }
+  return out.join('\\n');
+}
+
+async function orfSeq() {
+  const el = document.getElementById('seqout');
+  const text = seqInput();
+  if (!text) { el.innerHTML = '<p class="spin">Paste a sequence first.</p>'; return; }
+  busyIn(el, 'Searching six reading frames');
+  const r = await call('find_orfs', {sequence: text, min_aa: 50});
+  if (failed(r)) { el.innerHTML = ''; return showError(r); }
+  if (!r.ran) { el.innerHTML = `<div class="card err"><p>${esc(r.reason)}</p></div>`;
+                return; }
+  if (!r.n_orfs) {
+    el.innerHTML = `<div class="card"><h3>No reading frame of 50 residues `
+      + `or more</h3><p>In ${r.sequence_length} bases. Short sequences `
+      + `often have none, and that is the correct answer rather than a `
+      + `failure.</p></div>`;
+    return;
+  }
+  const rows = r.orfs.slice(0, 25).map(o =>
+    `<tr><td>${o.strand}${o.frame}</td><td>${o.start}&ndash;${o.end}</td>`
+    + `<td>${o.length_aa} aa</td>`
+    + `<td><code>${esc(o.protein.slice(0, 32))}`
+    + `${o.protein.length > 32 ? '&hellip;' : ''}</code></td></tr>`).join('');
+  // The ceiling travels with the result, here as on every C-tier claim.
+  el.innerHTML = `<div class="card"><h3>${r.n_orfs} reading `
+    + `frame${r.n_orfs === 1 ? '' : 's'} <span class="tier C" `
+    + `title="Computational prediction, no experimental evidence">C</span></h3>`
+    + `<table><thead><tr><th>Frame</th><th>Position</th><th>Length</th>`
+    + `<th>Protein</th></tr></thead><tbody>${rows}</tbody></table>`
+    + (r.n_orfs > 25 ? `<p class="spin">Showing the 25 longest of `
+        + `${r.n_orfs}. Use the find_orfs tool below for all of them.</p>` : '')
+    + `</div><div class="card err"><h3>What this does not tell you</h3>`
+    + `<p>${esc(r.ceiling)}</p></div>`;
+}
+
+// A real gene, so the example is not a toy: the first 480 bases of
+// Mycobacterium tuberculosis inhA (Rv1484), the enoyl-ACP reductase
+// that isoniazid targets. Shipped as text rather than fetched, so this
+// works with the network down.
+const INHA_START =
+  'ATGACAGGACTGCTGGACGGCAAACGGATTCTGGTTAGCGGAATCATCACCGACTCGTCGATCGCGTTCCA' +
+  'CATCGCACGGGTAGCCCAGGAACAGGGCGCCCAGCTGGTGCTGACCGGCTTCGACCGGCTCAGGCTGATTC' +
+  'AGCGCATCACCGACCGGCTGCCGGCAAAGGCCCCGCTGCTCGAACTCGACGTGCAAAACGAGGAACACCTG' +
+  'GCCAGCTTGGCCGGCCGGGTGACCGAGGCGATCGGCGCGGGGAACAAGCTCGACGGGGTGGTGCACTCGAT' +
+  'TGGGTTCATGCCGCAGACCGGGATGGGCATCAACCCGTTCTTCGACGCGCCGTACGCGGACGTGTCCAAGG' +
+  'GCATCCACATCTCGGCGTATTCGTATGCTTCGATGGCCAAGGCGCTGCTGCCGATCATGAACCCCGGCGGT' +
+  'TCCATCGTCGGTATGGACTTCGACCCGAGCCGGGCGATGCCCGCCTACAACTGGATGACGGTCGCCAAGAG';
+
+function demoSeq() {
+  document.getElementById('seqtext').value =
+    '>Rv1484 inhA M. tuberculosis enoyl-ACP reductase (first 480 bases)\\n'
+    + INHA_START;
+  readSeq();
+}
+
 fromHash();  // last: everything it touches is defined by here
 </script></body></html>"""
 
@@ -852,6 +991,21 @@ class Handler(BaseHTTPRequestHandler):
         con = store.connect(self.db)
         store.init(con)
         return con
+
+    #: Seconds a single request may hold a worker thread. Without this a
+    #: client that announces Content-Length: 99999 and then sends two
+    #: bytes blocks rfile.read() for ever, and that thread never comes
+    #: back. Enough of those and the node stops answering anyone --
+    #: found by sending exactly that during a stress test. It is not a
+    #: remote threat while the server binds to 127.0.0.1, but a node is
+    #: meant to be shared eventually, and a wedged thread is a bug now.
+    timeout = 60
+
+    #: Largest request body accepted, 32 MB. Sequence files and plate
+    #: exports are the big ones and are nowhere near this; a number
+    #: larger than this is a mistake or an attack, and either way the
+    #: answer is to say so rather than to allocate the memory.
+    MAX_BODY = 32 * 1024 * 1024
 
     def log_message(self, *a):
         """Silence the default per-request logging to stderr."""
@@ -1029,7 +1183,25 @@ class Handler(BaseHTTPRequestHandler):
             # Inside the try: a malformed Content-Length is a bad request,
             # not a server fault, and int() on one raises.
             n = int(self.headers.get("Content-Length") or 0)
-            req = json.loads(self.rfile.read(n) or b"{}")
+            if n < 0:
+                raise ValueError("negative Content-Length")
+            if n > self.MAX_BODY:
+                return self._send(
+                    json.dumps(
+                        {"error": f"body too large: {n} bytes, limit {self.MAX_BODY}"}
+                    ).encode(),
+                    "application/json",
+                    413,
+                )
+            body = self.rfile.read(n) if n else b"{}"
+            # A client may promise more than it sends. The socket timeout
+            # above stops that hanging for ever; this turns the short read
+            # into a clear 400 rather than a confusing JSON parse error.
+            if len(body) < n:
+                raise ValueError(
+                    f"request ended early: {len(body)} of {n} bytes arrived"
+                )
+            req = json.loads(body or b"{}")
             result = services.call(
                 self._con(), req.get("tool", ""), req.get("args") or {}
             )
