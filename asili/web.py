@@ -102,7 +102,15 @@ dd{margin:0;}
 .field input{font-size:.9rem;padding:.4rem .5rem;}
 .tool pre{background:#f7f5f0;border:1px solid var(--rule);padding:.6rem;
           overflow:auto;font-size:.8rem;max-height:26rem;}
-#toolbox,#lab{margin-top:2.5rem;}
+#toolbox,#lab,#seq{margin-top:2.5rem;}
+textarea{width:100%;font:inherit;font-family:ui-monospace,SFMono-Regular,
+         Menlo,monospace;font-size:.85rem;padding:.6rem;border:1px solid
+         var(--rule);border-radius:3px;background:#fff;resize:vertical;}
+textarea:focus{outline:2px solid var(--accent);outline-offset:-1px;}
+/* Sequence in numbered blocks of ten, the way it is printed everywhere,
+   so a position can be counted off by eye rather than selected. */
+pre.seq{background:#f7f5f0;border:1px solid var(--rule);padding:.6rem;
+        overflow-x:auto;font-size:.8rem;line-height:1.5;}
 footer{max-width:46rem;margin:4rem auto 0;color:var(--mute);font-size:.82rem;
        border-top:1px solid var(--rule);padding-top:1rem;}
 a{color:var(--accent);}
@@ -111,11 +119,13 @@ a{color:var(--accent);}
 </style></head><body>
 <header>
   <h1>Asili Biogen</h1>
-  <p class="tag">Ask about a medicinal plant, a compound, or a pathogen.</p>
+  <p class="tag">Open drug discovery. Read a sequence, pick a target, dock a
+    library, bring your bench results back in &mdash; and see every
+    candidate, not a shortlist.</p>
 </header>
 <main>
   <div class="search">
-    <input id="q" placeholder="Look up a name, or ask a question"
+    <input id="q" placeholder="A compound, a target, a plant &mdash; or a question"
            autocomplete="off" autofocus>
     <button onclick="search()">Look up</button>
     <button class="ghost" id="askbtn" onclick="ask()">Ask the AI</button>
@@ -227,6 +237,8 @@ function fromHash() {
   if (h.get('plant')) { go(h.get('plant')); }
   else if (h.get('ask')) { askThis(h.get('ask')); }
   else if (h.get('demo') === 'plate') { demoPlate(); }
+  else if (h.get('demo') === 'seq') { demoSeq(); }
+  else if (h.get('demo') === 'orf') { demoSeq().then(orfSeq); }
   else if (h.get('q')) { q.value = h.get('q'); search(); }
 }
 addEventListener('hashchange', fromHash);
@@ -953,11 +965,14 @@ const INHA_START =
   'GCATCCACATCTCGGCGTATTCGTATGCTTCGATGGCCAAGGCGCTGCTGCCGATCATGAACCCCGGCGGT' +
   'TCCATCGTCGGTATGGACTTCGACCCGAGCCGGGCGATGCCCGCCTACAACTGGATGACGGTCGCCAAGAG';
 
+// Returns the promise so a caller can wait: #demo=orf used to fire the
+// read and the ORF search together, and whichever finished last won the
+// panel. Two async writers to one element is always this bug.
 function demoSeq() {
   document.getElementById('seqtext').value =
     '>Rv1484 inhA M. tuberculosis enoyl-ACP reductase (first 480 bases)\\n'
     + INHA_START;
-  readSeq();
+  return readSeq();
 }
 
 fromHash();  // last: everything it touches is defined by here

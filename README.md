@@ -99,7 +99,7 @@ asili evidence                     # the ladder
 asili explain 7                    # full provenance for one claim
 ```
 
-## A tour in six pictures
+## A tour in seven pictures
 
 Every picture below is a screenshot of this software running, taken from a
 real node with the shipped seed data and a model running locally. Nothing
@@ -173,7 +173,27 @@ No plate reader? The link below loads an example one.
 
 > `http://localhost:8787/#demo=plate`
 
-### 5. Every tool, not the ones somebody made a button for
+### 5. Read a sequence
+
+![The inhA gene read in the browser, with three reading frames found](docs/images/6-sequence.png)
+
+Paste or upload DNA, RNA or protein. The example is the first 480 bases
+of *M. tuberculosis* `inhA` (Rv1484), the gene whose product the PDF
+above docks against. GC content reads 63.98%, which is right for a
+high-GC organism like *M. tuberculosis* — a quick sanity check you can
+do by eye.
+
+Press **Find reading frames** and the +1 frame translates to
+`MTGLLDGKRILVSGIITDSSIAFHIARVAQEQ…`, the real InhA N-terminus. The other
+two hits are on the reverse strand and are almost certainly spurious,
+which is precisely what the grey box underneath warns about: an ORF is a
+start codon with an in-frame stop and nothing between them, and GC-rich
+DNA produces them by chance. The ceiling travels with the result, as it
+does on every `C`-tier claim.
+
+> `http://localhost:8787/#demo=orf`
+
+### 6. Every tool, not the ones somebody made a button for
 
 ![The full tool list grouped by policy tier](docs/images/4-tools.png)
 
@@ -187,7 +207,7 @@ tomorrow appears here on its own. An interface that shows whichever
 features somebody remembered to expose is the same failure as a screen
 that shows only its top ten hits.
 
-### 6. A report you can print
+### 7. A report you can print
 
 ![A printable dossier with a Print or save as PDF button](docs/images/5-report.png)
 
@@ -322,7 +342,7 @@ makes the rest credible. → [01-scope.md](docs/01-scope.md)
 Every row here is a tool you can run right now, from the browser, the
 command line, or an AI agent over MCP. There are 24 of them and the web
 interface lists all 24 with their arguments — see
-[the tour](#a-tour-in-six-pictures).
+[the tour](#a-tour-in-seven-pictures).
 
 | | Input | Output |
 |---|---|---|
