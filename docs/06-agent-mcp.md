@@ -88,15 +88,35 @@ with a real scientist.
 
 ## What exists today
 
-Seventeen tools, generated from one catalogue in `asili/services.py`. Adding a
-function there exposes it over MCP, the web API and the local-model agent at
-once — the schemas come from the signature, so the faces cannot drift apart.
+23 tools, generated from one catalogue in `asili/services.py`.
+Adding a function there exposes it over MCP, the web API and the local-model
+agent at once — the schemas come from the signature, so the faces cannot
+drift apart.
 
 | Policy | Tools |
 |---|---|
-| discover | `find` · `get_plant` · `add_compound` · `evidence_scale` · `node_stats` |
-| analyse | `sustainability` · `extraction_plan` · `interaction_check` · `assay_plan` · `production_estimate` |
+| discover | `add_compound` · `evidence_scale` · `find` · `get_plant` · `get_structure` · `node_capability` · `node_stats` |
+| analyse | `assay_plan` · `binding_site` · `compare_compounds` · `compound_properties` · `extraction_plan` · `fit_curve` · `ingest_plate` · `interaction_check` · `measure_enrichment` · `node_hit_rate` · `production_estimate` · `sustainability` |
 | design | `derivatise` |
+| simulate | `dock_compound` · `screen_library` |
+| record | `record_result` |
+
+**`record` is a tier of its own, and deliberately so.** Every other tool
+emits a prediction at tier `C` or reads what is already stored.
+`record_result` is the only one that writes a *measured fact* at tier `E1`,
+and it is therefore the one write a reviewer should want to audit. Hiding
+it under `discover` alongside `add_compound` would make the most
+consequential write in the system the least visible. Nothing in this tier
+is refused, but everything in it is logged with the run that produced it.
+
+A note on the schemas, from a bug worth remembering: because
+`asili/services.py` uses `from __future__ import annotations`, every
+annotation arrives as a string. A type map keyed by the class silently
+matched nothing and advertised all parameters as `string`, so a model was
+told to send a string where a list was required. Resolved with
+`inspect.signature(eval_str=True)`, and
+`test_tool_schemas_report_real_types_not_everything_as_string` now checks
+every tool.
 
 Two ways to drive them:
 

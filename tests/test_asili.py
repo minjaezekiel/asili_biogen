@@ -116,7 +116,18 @@ def test_every_tool_declares_a_policy_and_schema():
     names = {t["name"] for t in services.tool_schemas()}
     assert names == set(services.CATALOGUE), "schema and catalogue disagree"
     for name, (_fn, policy, desc) in services.CATALOGUE.items():
-        assert policy in ("discover", "analyse", "design", "simulate", "govern")
+        # "record" is its own tier on purpose: it is the only one that
+        # writes a measured fact at E1 rather than a prediction. Adding a
+        # tier here is a deliberate act, not a formality -- see
+        # docs/06-agent-mcp.md before extending this tuple.
+        assert policy in (
+            "discover",
+            "analyse",
+            "design",
+            "simulate",
+            "record",
+            "govern",
+        ), f"{name} declares an undocumented policy tier {policy!r}"
         assert desc and desc[0].isupper(), name
 
 
@@ -833,6 +844,237 @@ def test_tool_schemas_report_real_types_not_everything_as_string():
                 assert declared == "array", (
                     f"{name}.{pname} is a list, schema says {declared}"
                 )
+
+
+def test_dose_response_fit_recovers_a_known_ic50():
+    """Generate a curve with a known IC50 and check the fit finds it."""
+    from asili import bench
+
+    xs = [0.03, 0.1, 0.3, 1.0, 3.0, 10.0, 30.0, 100.0]
+    # bottom 5, top 100, log10(IC50) = 0.3010 so IC50 = 2.0 uM, Hill 1.0
+    ys = [bench.four_pl(x, 5.0, 100.0, 0.3010, 1.0) for x in xs]
+
+    fit = bench.fit_dose_response(xs, ys)
+    assert fit["ok"], fit
+    assert abs(fit["ic50"] - 2.0) < 0.01, fit["ic50"]
+    assert abs(fit["hill_slope"] - 1.0) < 0.05
+    assert fit["r_squared"] > 0.999
+    assert fit["evidence"] == "E1"
+    assert not fit["extrapolated"]
+
+    # Deterministic: the fit must not wander between runs, or two people
+    # reading the same plate get two IC50s.
+    assert bench.fit_dose_response(xs, ys)["ic50"] == fit["ic50"]
+
+
+def test_fit_refuses_to_extrapolate_an_ic50():
+    """The commonest way to publish a wrong IC50 is to extrapolate one."""
+    from asili import bench
+
+    xs = [0.03, 0.1, 0.3, 1.0, 3.0, 10.0, 30.0, 100.0]
+    # True IC50 around 3000 uM: nothing tested comes near 50% inhibition.
+    ys = [bench.four_pl(x, 5.0, 100.0, 3.5, 1.0) for x in xs]
+
+    fit = bench.fit_dose_response(xs, ys)
+    assert fit["ok"]
+    assert fit["ic50"] is None, "an IC50 was invented beyond the tested range"
+    assert fit["ic50_bound"] == "> 100.0 uM"
+    assert "extrapolated" in fit["reason"]
+
+
+def test_fit_flags_an_implausible_hill_slope():
+    """A steep slope usually means aggregation, not a wonderful inhibitor."""
+    from asili import bench
+
+    xs = [0.03, 0.1, 0.3, 1.0, 3.0, 10.0, 30.0, 100.0]
+    ys = [bench.four_pl(x, 5.0, 100.0, 0.3, 4.0) for x in xs]
+
+    fit = bench.fit_dose_response(xs, ys)
+    assert not fit["hill_plausible"], fit["hill_slope"]
+    assert "aggregating" in fit["hill_warning"]
+
+
+def test_fit_refuses_data_it_cannot_fit():
+    """Flat or too-short series return a reason, not a meaningless number."""
+    from asili import bench
+
+    assert not bench.fit_dose_response([1, 2, 3], [1, 2, 3])["ok"]
+    flat = bench.fit_dose_response([1, 2, 3, 4], [50, 50, 50, 50])
+    assert not flat["ok"]
+    assert "identical" in flat["reason"]
+
+
+def test_qc_rejects_a_plate_whose_controls_do_not_separate():
+    """The gate rejects; it does not salvage. A bad plate is repeated."""
+    from asili import bench
+
+    wells = {f"{r}{c}": 0.5 for r in "ABCDEFGH" for c in range(1, 13)}
+    # Controls that are noisy enough to overlap. The spread matters, not
+    # just the means: eight identical 0.6s and eight identical 0.4s have
+    # zero variance and sail through Z' at exactly 1.0, which is how this
+    # test was wrong the first time it was written.
+    for i, r in enumerate("ABCDEFGH"):
+        wells[f"{r}1"] = 0.6 + (i % 4) * 0.08  # 0.60 .. 0.84
+        wells[f"{r}12"] = 0.4 + (i % 4) * 0.08  # 0.40 .. 0.64, overlapping
+
+    verdict = bench.qc(
+        wells, [f"{r}1" for r in "ABCDEFGH"], [f"{r}12" for r in "ABCDEFGH"]
+    )
+    assert verdict["passed"] is False
+    assert "REJECTED" in verdict["verdict"]
+    assert any("Z'" in f for f in verdict["failures"])
+
+
+def test_qc_demands_controls_on_every_plate():
+    """Controls belong on every plate, never on a separate control plate."""
+    from asili import bench
+
+    wells = {f"A{c}": 0.5 for c in range(1, 13)}
+    verdict = bench.qc(wells, ["A1"], ["A12"])
+    assert not verdict["passed"]
+    assert "separate control plate" in verdict["failures"][0]
+
+
+def test_qc_rejects_an_active_solvent():
+    """If the DMSO is doing the work, every result on the plate is confounded."""
+    from asili import bench
+
+    wells = {}
+    for r in "ABCDEFGH":
+        wells[f"{r}1"] = 1.0 + (ord(r) % 3) * 0.01  # untreated
+        wells[f"{r}12"] = 0.05 + (ord(r) % 3) * 0.01  # inhibited
+        wells[f"{r}2"] = 0.3 + (ord(r) % 3) * 0.01  # solvent only: too low
+    verdict = bench.qc(
+        wells,
+        [f"{r}1" for r in "ABCDEFGH"],
+        [f"{r}12" for r in "ABCDEFGH"],
+        [f"{r}2" for r in "ABCDEFGH"],
+    )
+    assert not verdict["passed"]
+    assert any("vehicle is" in f for f in verdict["failures"])
+
+
+def test_edge_check_ignores_controls_and_plate_noise():
+    """Regression: a clean plate reported a 30% edge effect from its controls.
+
+    Controls sit in the outer columns by convention, so comparing every
+    edge well against every interior well compared controls with samples
+    and fired on a perfectly good plate. A warning that cries wolf is a
+    warning people switch off, so this now excludes the controls and
+    requires the difference to exceed the plate's own scatter.
+    """
+    from asili import bench
+
+    wells = {}
+    for r in "ABCDEFGH":
+        for c in range(1, 13):
+            if c == 1:
+                wells[f"{r}{c}"] = 1.0
+            elif c == 12:
+                wells[f"{r}{c}"] = 0.05
+            else:
+                wells[f"{r}{c}"] = 0.50
+
+    controls = [f"{r}1" for r in "ABCDEFGH"] + [f"{r}12" for r in "ABCDEFGH"]
+    clean = bench.edge_effect(wells, exclude=controls)
+    assert clean["checked"]
+    assert not clean["flagged"], clean
+
+    # Including the controls is what used to happen, and it reports an
+    # effect that is entirely the controls.
+    confounded = bench.edge_effect(wells)
+    assert confounded["ratio"] != clean["ratio"]
+
+    # A genuine effect in the sample wells must still be caught.
+    for r in ("A", "H"):
+        for c in range(2, 12):
+            wells[f"{r}{c}"] = 0.90
+    real = bench.edge_effect(wells, exclude=controls)
+    assert real["flagged"] and real["above_noise"], real
+
+
+def test_plate_parsing_accepts_both_export_shapes():
+    """Instruments export a grid or a long table; a lab reshapes neither."""
+    from asili import bench
+
+    grid = bench.parse_plate(
+        "Softmax Pro\nPlate: 1\n\n,1,2,3\nA,0.1,0.2,0.3\nB,0.4,0.5,0.6\n"
+    )
+    assert grid["layout"] == "grid"
+    assert grid["wells"] == {
+        "A1": 0.1,
+        "A2": 0.2,
+        "A3": 0.3,
+        "B1": 0.4,
+        "B2": 0.5,
+        "B3": 0.6,
+    }
+
+    long = bench.parse_plate("Well,Value\nA1,1.02\nA2,0.51\n")
+    assert long["layout"] == "long"
+    assert long["wells"] == {"A1": 1.02, "A2": 0.51}
+
+    # Unreadable cells are reported, never silently dropped: a half-parsed
+    # file must not be able to pass as a whole one.
+    messy = bench.parse_plate("Well,Value\nA1,1.0\nA2,OVERFLOW\n")
+    assert messy["wells"] == {"A1": 1.0}
+    assert messy["skipped"], "an unreadable cell vanished without a trace"
+
+
+def test_a_measurement_lands_at_e1_and_a_negative_result_is_kept(con):
+    """Everything else produces tier C. This is the only door for a fact."""
+    from asili import bench
+
+    xs = [0.03, 0.1, 0.3, 1.0, 3.0, 10.0, 30.0, 100.0]
+    hit = bench.fit_dose_response(
+        xs, [bench.four_pl(x, 5.0, 100.0, 0.3010, 1.0) for x in xs]
+    )
+    recorded = bench.ingest_result(con, "artemisinin", "P. falciparum", hit)
+    assert recorded["recorded"] and recorded["evidence"] == "E1"
+    assert abs(recorded["value"] - 2.0) < 0.01
+    assert recorded["unit"] == "uM"
+    # Without a link to the proposing run, the result cannot calibrate, and
+    # it must say so rather than look complete.
+    assert "calibration" in recorded["calibration_note"]
+
+    dud = bench.fit_dose_response(
+        xs, [bench.four_pl(x, 5.0, 100.0, 3.5, 1.0) for x in xs]
+    )
+    neg = bench.ingest_result(con, "a dud", "P. falciparum", dud)
+    assert neg["recorded"], "a negative result must still be stored"
+    assert neg["value"] is None and neg["negative_result"]
+    assert "same weight as a hit" in neg["note"]
+
+    rows = con.execute(
+        "SELECT predicate, value, evidence FROM assertion WHERE evidence = 'E1'"
+    ).fetchall()
+    assert len(rows) == 2, "the negative result was dropped"
+
+
+def test_hit_rate_is_honest_about_how_little_it_knows(con):
+    """A rate from four compounds is not a rate; it must say so."""
+    from asili import bench
+
+    empty = bench.hit_rate(con)
+    assert empty["hit_rate"] is None
+    assert "uncalibrated" in empty["note"]
+
+    bench.ingest_result(con, "a", "bug", {"ok": True, "ic50": 2.0})
+    bench.ingest_result(con, "b", "bug", {"ok": True, "ic50": None})
+    rate = bench.hit_rate(con)
+    assert rate["n_assayed"] == 2 and rate["n_confirmed"] == 1
+    assert rate["hit_rate"] == 0.5
+    assert "dominated by which compounds" in rate["ceiling"]
+
+
+def test_selectivity_index_calls_a_poison_a_poison():
+    """A compound that kills host and pathogen alike is not a lead."""
+    from asili import bench
+
+    assert "TOXIC" in bench.selectivity_index(10.0, 5.0)["reading"]
+    assert "narrow" in bench.selectivity_index(1.0, 5.0)["reading"]
+    assert bench.selectivity_index(0.1, 50.0)["selectivity_index"] == 500.0
+    assert not bench.selectivity_index(0, 5.0)["ok"]
 
 
 if __name__ == "__main__":

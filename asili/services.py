@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from . import bench as _bench
 from . import chem, evidence, runner, seed, store
 from . import dock as _dock
 from . import enrichment as _enrichment
@@ -35,7 +36,10 @@ def tool(policy: str, description: str):
     drift apart.
 
     Args:
-        policy: one of discover, analyse, design, simulate, govern. See
+        policy: one of discover, analyse, design, simulate, record,
+            govern. `record` is the only tier that writes a measured fact
+            at tier E1 rather than a prediction, which is why it is not
+            folded into discover. See
             docs/06-agent-mcp.md. design-tier tools are the gated ones.
         description: one line, written for an AI client to read when it is
             choosing a tool. The docstring is for developers; this is not.
@@ -873,6 +877,152 @@ def screen_library(
     if struct.get("kind") == "predicted":
         out["receptor_caveat"] = struct.get("confidence_note")
     return out
+
+
+@tool(
+    "analyse",
+    "Gate a plate-reader CSV on QC (Z-prime, control overlap, solvent "
+    "activity, edge effect) and fit dose-response curves. Rejects bad "
+    "plates; it does not salvage them.",
+)
+def ingest_plate(
+    con,
+    csv_text: str,
+    positive_controls: list[str],
+    negative_controls: list[str],
+    solvent_controls: list[str] = None,
+) -> dict:
+    """Parse and QC one plate, the only door a measurement enters through.
+
+    The QC gate rejects; it does not negotiate. A plate that fails Z' is
+    repeated, not reported with a caveat, because a bad plate that reaches
+    the model teaches the wrong thing and the error is invisible from then
+    on (docs/10-bench-loop.md section 3).
+
+    Controls belong on every plate, never on a separate control plate, and
+    this refuses to grade a plate that does not carry them.
+
+    Args:
+        csv_text: the plate reader's own CSV export. Grid or one-row-per-
+            well; instrument preamble is skipped.
+        positive_controls: wells expected to show full signal.
+        negative_controls: wells expected to show none.
+        solvent_controls: DMSO-only wells. Supply them -- solvent activity
+            is the failure most often mistaken for a hit.
+
+    """
+    plate = _bench.parse_plate(csv_text)
+    if plate.get("error"):
+        return {"passed": False, "error": plate["error"]}
+    if not plate["wells"]:
+        return {"passed": False, "error": "no wells could be read from this file"}
+
+    verdict = _bench.qc(
+        plate["wells"], positive_controls, negative_controls, solvent_controls
+    )
+    verdict["layout"] = plate["layout"]
+    verdict["unreadable_cells"] = plate.get("skipped", [])
+    return verdict
+
+
+@tool(
+    "analyse",
+    "Fit a dose-response curve and report IC50 with its Hill slope, fit "
+    "quality, and a refusal to extrapolate past the tested range.",
+)
+def fit_curve(
+    con, concentrations: list[float], responses: list[float], unit: str = "uM"
+) -> dict:
+    """Fit a four-parameter logistic to one dose-response series.
+
+    Refuses to report an IC50 the data do not support. The commonest way to
+    publish a wrong IC50 is to fit a curve to points that never reached 50%
+    inhibition and quote the extrapolated number; this returns a bound
+    instead and says to widen the range.
+
+    The Hill slope is reported because it is a diagnostic in its own right:
+    far from 1.0 usually means something other than one-to-one binding,
+    often aggregation.
+
+    Args:
+        concentrations: dose of each point, in `unit`, all greater than zero.
+        responses: measured signal, same order.
+        unit: concentration unit, carried into the result so an IC50 is
+            never quoted without it.
+
+    """
+    try:
+        return _bench.fit_dose_response(concentrations, responses, unit)
+    except ValueError as exc:
+        return {"ok": False, "reason": str(exc)}
+
+
+@tool(
+    "record",
+    "Record a bench measurement as an E1 assertion, linked to the "
+    "computational run that proposed the compound. Negative results count.",
+)
+def record_result(
+    con,
+    compound: str,
+    target: str,
+    value: float = None,
+    predicate: str = "ic50",
+    unit: str = "uM",
+    plate_id: str = "",
+    proposed_by_run: int = None,
+) -> dict:
+    """Write one measurement into the node at evidence tier E1.
+
+    The hinge of the platform: everything else produces tier C guesses, and
+    this is where a measured fact arrives. Pass `proposed_by_run` whenever
+    it is known -- without that link the result is still valid but cannot
+    feed calibration, and calibration is the entire point of the loop.
+
+    A `value` of None records a negative result with its bound, which is
+    stored with the same weight as a hit. 0 of 40 active is a real finding
+    and trains a model better than a hit does.
+
+    Args:
+        compound: the compound's name. Registered automatically if unknown.
+        target: the organism or protein assayed against.
+        value: the measured number, or None for an inactive result.
+        predicate: ic50, mic, or selectivity_index.
+        unit: the concentration unit of `value`.
+        plate_id: which plate this came from, for traceability.
+        proposed_by_run: run id of the screen or docking job that put this
+            compound on the bench.
+
+    """
+    measurement = {"ok": True, predicate: value}
+    if value is None:
+        measurement[f"{predicate}_bound"] = "inactive at the tested range"
+    return _bench.ingest_result(
+        con,
+        compound,
+        target,
+        measurement,
+        predicate=predicate,
+        unit=unit,
+        plate_id=plate_id,
+        proposed_by_run=proposed_by_run,
+    )
+
+
+@tool(
+    "analyse",
+    "This node's own confirmed-hit rate, computed from its own bench "
+    "results. More useful than any docking score, and honest about n.",
+)
+def node_hit_rate(con, workflow: str = "") -> dict:
+    """Report what fraction of assayed compounds returned a measurable value.
+
+    docs/10-bench-loop.md: "W2 against Gram-negative targets using ANPDB
+    returns a confirmed hit in 3% of compounds assayed" is a far more
+    useful number than any docking score. This is that number, for this
+    node, or an honest statement that there is not enough data for one.
+    """
+    return _bench.hit_rate(con, workflow)
 
 
 @tool(

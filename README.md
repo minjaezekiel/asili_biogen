@@ -84,7 +84,7 @@ leaves your machine and there is no API key. `asili models` lists what you
 have installed. `asili mcp` exposes the same tools over MCP for any AI client;
 that path needs `pip install "asili[mcp]"`.
 
-Both faces call one catalogue of nineteen tools, so neither can do something the
+Both faces call one catalogue of twenty-three tools, so neither can do something the
 other cannot.
 
 ### Everything else
@@ -188,6 +188,9 @@ makes the rest credible. → [01-scope.md](docs/01-scope.md)
 | **Docking** | A receptor + a molecule | Ranked poses *(needs Docker, Apptainer, or native Vina)* |
 | **Library screening** | A receptor + many molecules | **Every** molecule ranked, failures included, never a shortlist *(needs a docking engine)* |
 | **Enrichment** | A ranking + known actives | ROC-AUC, enrichment factors with their ceilings, BEDROC, and a decoy-bias check |
+| **Bench results in** | A plate-reader CSV | QC verdict (Z′, control overlap, solvent activity, edge effect) — bad plates **rejected**, not caveated |
+| **Dose response** | Concentrations + readings | IC50 with Hill slope and fit quality, or a bound when the data don't reach 50% |
+| **Calibration** | The node's own results | Its measured hit rate, stated with *n* and what it does not cover |
 
 Run `asili ask "what can this node run?"` — `node_capability` reports which
 heavy tools are actually available here, so nothing promises what it cannot

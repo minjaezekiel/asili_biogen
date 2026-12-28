@@ -96,6 +96,40 @@ Surviving data becomes assertions at tier **E1**
 linked back to the computational `C`-tier assertion that proposed the
 compound. That link is what makes the next section possible.
 
+### Implemented — `asili/bench.py`
+
+`asili ingest <csv> --positive A1,... --negative A12,...` runs the whole
+path, and exits non-zero on a rejected plate so a loop over many plates
+stops rather than quietly recording nothing. Four decisions worth stating:
+
+- **Both export shapes are accepted.** Instruments emit either a grid or
+  one row per well, with preamble lines above it. A lab should not have to
+  reshape a file by hand before this tool will look at it. Cells that
+  cannot be read as numbers are reported, never dropped — a half-parsed
+  file must not pass as a whole one.
+- **The fit refuses to extrapolate an IC50.** The commonest way to publish
+  a wrong IC50 is to fit a curve to points that never reached 50%
+  inhibition and quote the number anyway. When the tested range does not
+  bracket the midpoint, a bound is returned instead and the advice is to
+  widen the range. The Hill slope comes back with it, because a slope far
+  from 1.0 usually means aggregation rather than a wonderful inhibitor.
+- **The edge check excludes the controls, and must beat the plate's own
+  scatter.** Found the hard way: controls sit in the outer columns by
+  convention, so comparing every edge well against every interior well
+  compared controls with samples and reported a 30% "edge effect" on a
+  clean plate. A warning that cries wolf is one people switch off, so it
+  now needs the difference to be both larger than 15% and larger than
+  about two standard errors.
+- **No numpy, no scipy.** The four-parameter logistic is fitted with a
+  deterministic Nelder-Mead in that file. Adding scipy for twelve data
+  points would break the one-dependency promise that makes the node
+  installable anywhere. Two fits of the same data give identical answers,
+  so two people reading one plate do not get two IC50s.
+
+`record_result` is the only tool in the `record` policy tier, which exists
+precisely so that the one write of a *measured fact* is the most visible
+one in the catalogue rather than hidden among the reads.
+
 ## 4 · Learning
 
 Once a few hundred results exist, two things become available that were not

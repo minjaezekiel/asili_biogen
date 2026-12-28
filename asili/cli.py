@@ -90,6 +90,23 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument("--csv", help="write the full ranking to this CSV file")
 
+    p = sub.add_parser("ingest", help="read a plate-reader CSV, QC it, record results")
+    p.add_argument(
+        "csv", help="the plate reader's CSV export. Use - for standard input."
+    )
+    p.add_argument(
+        "--positive",
+        required=True,
+        help="untreated/full-signal control wells, comma separated, e.g. A1,B1,C1",
+    )
+    p.add_argument(
+        "--negative",
+        required=True,
+        help="fully inhibited control wells, comma separated, e.g. A12,B12,C12",
+    )
+    p.add_argument("--solvent", help="DMSO-only control wells, comma separated")
+    sub.add_parser("hitrate", help="this node's own confirmed-hit rate")
+
     sub.add_parser("sustainability", help="plants needing a non-harvest supply route")
     sub.add_parser("evidence", help="the evidence ladder")
 
@@ -139,6 +156,63 @@ def main(argv: list[str] | None = None) -> int:
 
     store.init(con)  # idempotent; keeps `asili load` usable on a fresh machine
     return _dispatch(args, con)
+
+
+def _ingest_cmd(con, args) -> int:
+    """Run `asili ingest`: parse a plate, gate it on QC, report the verdict.
+
+    Prints the QC result before anything else, and exits non-zero on a
+    rejected plate. The gate is the point: a plate that fails is repeated,
+    not reported with a caveat.
+    """
+    csv_text = sys.stdin.read() if args.csv == "-" else Path(args.csv).read_text()
+
+    def wells(value):
+        return [w.strip().upper() for w in (value or "").split(",") if w.strip()]
+
+    result = services.call(
+        con,
+        "ingest_plate",
+        {
+            "csv_text": csv_text,
+            "positive_controls": wells(args.positive),
+            "negative_controls": wells(args.negative),
+            "solvent_controls": wells(args.solvent),
+        },
+    )
+    if result.get("error"):
+        print(f"could not read the plate: {result['error']}")
+        return 1
+
+    print(f"layout: {result['layout']}, {result['n_wells']} wells read")
+    if result.get("unreadable_cells"):
+        print(f"{len(result['unreadable_cells'])} cells could not be read as numbers")
+
+    checks = result["checks"]
+    print(f"\nZ-prime            : {checks.get('z_prime')}")
+    print(f"controls overlap   : {checks.get('controls_overlap')}")
+    if checks.get("solvent_drift_fraction") is not None:
+        print(f"solvent drift      : {checks['solvent_drift_fraction']}")
+    edge = checks.get("edge", {})
+    if edge.get("checked"):
+        print(f"edge effect        : ratio {edge['ratio']}, flagged {edge['flagged']}")
+        print(f"                     {edge['advice']}")
+
+    print(f"\n{result['verdict']}")
+    for failure in result.get("failures", []):
+        print(f"  - {failure}")
+
+    if not result["passed"]:
+        # Non-zero so a script that ingests plates in a loop stops on a bad
+        # one rather than quietly recording nothing.
+        return 1
+
+    print(
+        "\nNext: fit each compound's dose-response with `fit_curve`, then "
+        "record it with `record_result`, passing the run id of the screen "
+        "that proposed the compound so the result can feed calibration."
+    )
+    return 0
 
 
 def _read_ligands(path: str) -> list[tuple[str, str]]:
@@ -397,6 +471,18 @@ def _dispatch(args, con) -> int:
         print(f"  traditional uses {s['traditional_uses']}")
         print(f"  runs             {s['runs']}")
         return 0
+
+    if args.cmd == "hitrate":
+        r = services.call(con, "node_hit_rate", {})
+        if r["hit_rate"] is None:
+            print(r["note"])
+            return 0
+        print(r["statement"])
+        print(f"\n{r['ceiling']}")
+        return 0
+
+    if args.cmd == "ingest":
+        return _ingest_cmd(con, args)
 
     if args.cmd == "screen":
         return _screen_cmd(con, args)

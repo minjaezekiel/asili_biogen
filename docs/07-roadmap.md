@@ -28,7 +28,10 @@ stand alone. Phases 4 and 7 are where the absence bites, because
 **Mitigation: make the loop easy to join rather than mandatory.** Ship the LIMS
 ingestion path with the rest of the code. Any lab anywhere can drop a plate
 reader CSV into their own node, and — if they opt in — contribute outcomes back
-to a shared, consent-governed calibration set. A hundred labs each contributing
+to a shared, consent-governed calibration set. **Done:** `asili/bench.py` and
+`asili ingest`, with the QC gate, curve fitting and E1 assertions described in
+[10-bench-loop.md](10-bench-loop.md). A lab needs no partnership, no account
+and no network to use it. A hundred labs each contributing
 forty results is a better dataset than one partner contributing two hundred,
 and open source is the only way to reach a hundred labs.
 
