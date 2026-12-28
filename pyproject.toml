@@ -20,6 +20,11 @@ classifiers = [
 # it by pull request, and JSON is hostile to that. Everything else is stdlib.
 dependencies = ["PyYAML>=6.0"]
 
+[project.optional-dependencies]
+# Only needed to expose the node to MCP clients (Claude Desktop, Cursor, ...).
+# `asili ask` with a local Ollama model needs nothing extra.
+mcp = ["mcp>=1.2"]
+
 [project.urls]
 Homepage = "https://github.com/asili-biogen/asili"
 

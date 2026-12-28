@@ -35,12 +35,42 @@ The core is stdlib plus PyYAML. Heavy scientific tools arrive later as
 containers that are *invoked*, never imported — so the thing you install to
 read, search and reason over the data stays small enough to run anywhere.
 
+### If you are not a programmer, use this one
+
+```bash
+asili serve
+```
+
+Opens a plain web page in your browser. Type a plant, a compound or an
+ailment; read what the node knows; click **Open printable report** and press
+Ctrl/Cmd-P to save a PDF. No terminal after the first line, no account, no
+internet.
+
+### Drive it with AI
+
+```bash
+asili ask "Which plants here cannot be harvested sustainably, and what should
+           we do instead?"                       # your own local model
+asili mcp                                        # for Claude, Cursor, Cline, Zed
+```
+
+`asili ask` talks to a model you run yourself through **Ollama** — nothing
+leaves your machine and there is no API key. `asili models` lists what you
+have installed. `asili mcp` exposes the same tools over MCP for any AI client;
+that path needs `pip install "asili[mcp]"`.
+
+Both faces call one catalogue of eleven tools, so neither can do something the
+other cannot.
+
+### Everything else
+
 ```bash
 asili search Moringa --kind plant
-asili show "Prunus africana"      # harvest + CITES + consent + evidence tiers
-asili sustainability              # which plants need a non-harvest supply route
-asili evidence                    # the ladder
-asili explain 7                   # full provenance for one claim
+asili show "Prunus africana"       # harvest + CITES + consent + evidence tiers
+asili sustainability               # which plants need a non-harvest supply route
+asili report "Sutherlandia frutescens"   # printable dossier -> PDF
+asili evidence                     # the ladder
+asili explain 7                    # full provenance for one claim
 ```
 
 ## The thesis in one paragraph
@@ -117,6 +147,13 @@ makes the rest credible. → [01-scope.md](docs/01-scope.md)
 | **Phage matching** | A clinical isolate | A ranked phage cocktail to isolate and test |
 | **CRISPR design** | A resistance gene | Validated guides, with delivery named as the unsolved part |
 | **Epitope design** | A pathogen proteome | Vaccine candidates checked against *African* HLA frequencies |
+| **Dosing** | A compound + molecular weight | A dilution series, stock solution, DMSO check, and the mass to weigh out |
+| **Derivatives** | A compound + its defect | Scaffold-preserving medicinal-chemistry moves |
+| **Mass production** | A dose and a target price | Campaign tonnage, starting material, implied cost per kg |
+
+Plants are the richest starting point, not a restriction: `add_compound`
+registers any molecule — synthetic, semi-synthetic, or an approved medicine —
+and every tool downstream treats it the same way.
 
 ## Read in this order
 

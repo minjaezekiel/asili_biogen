@@ -42,6 +42,29 @@ conditions, and the reading method.
 - **Compound purity** by LC-MS before believing any hit. A 70%-pure natural
   product's activity may belong entirely to the other 30%.
 
+## 1b · Dosing arithmetic — `assay_plan()`
+
+Implemented. The step that looks trivial and silently ruins plates.
+
+Given a compound, its molecular weight and a top concentration, the node
+computes the two-fold dilution series in both µg/mL and µM, the stock solution
+to prepare, the volume of stock each plate consumes, the total mass to weigh
+out, and the controls.
+
+**The part that earns its place is the DMSO check.** Solvent concentration at
+the top well is `top_µM / stock_µM`, and above ~1% the DMSO alone inhibits
+bacterial growth — so the assay measures the solvent, not the compound. The
+planner refuses quietly-wrong plans: it returns a `BLOCKER` naming the
+minimum stock concentration or the maximum top concentration that would work.
+
+This fires more often than people expect. A 384 Da compound at 128 µg/mL from
+a 10 mM stock needs **3.3% DMSO** — a plate that looks like a broad-spectrum
+hit and is nothing of the kind.
+
+The same call reports `compound_needed_mg`, which closes the loop with W3b's
+mass balance: it is how a team learns *before* fieldwork that the plate needs
+more material than the extraction will yield.
+
 ## 2 · Plate maps
 
 Generated, barcoded, and printable on an ordinary printer.

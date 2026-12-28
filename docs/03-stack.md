@@ -26,7 +26,16 @@ bottleneck.
 Use `uv` for environments and `ruff` for lint/format. Type hints on the service
 layer, not everywhere.
 
-### TypeScript — UI, and only UI
+### TypeScript — later, and only for the UI
+
+**Revised.** The shipped UI is a single HTML page served by Python's stdlib
+`http.server`, with vanilla `fetch`. No Node, no npm, no build step — because
+the users are non-technical researchers on university machines, and
+`pip install asili && asili serve` has to be the whole story.
+
+Known ceiling, named: no component model, no bundler, one page. Revisit
+SvelteKit when the UI genuinely outgrows that — with a reason, not a guess.
+What follows applies at that point.
 
 **SvelteKit.** Less ceremony than React for a data-heavy internal tool, and the
 UI is mostly tables, forms and embedded viewers. React is a defensible
@@ -47,6 +56,20 @@ Embed, do not build:
 | Entity–assertion network | **Cytoscape.js** |
 
 Charts: whatever you already know. This is not where the value is.
+
+### PDF: the browser prints it
+
+No ReportLab, no WeasyPrint, no wkhtmltopdf, no LaTeX. Each needs system
+libraries (Cairo, Pango, Qt) that break the install-anywhere promise, and on
+Windows they are a support burden of their own.
+
+Reports are **self-contained HTML with `@page` print rules**. Every computer
+that can open the file already has a PDF writer: Ctrl/Cmd-P, Save as PDF.
+Pagination, margins, page numbers and link expansion are CSS.
+
+Upgrade path, if a headless server ever needs PDFs with no human present: add
+Playwright as an optional extra and call `page.pdf()` on the same HTML. The
+HTML does not change.
 
 **Render server-side when the link is bad.** A structure viewer that downloads
 a 40 MB mmCIF is unusable on a shared campus connection. The node holds the

@@ -164,6 +164,12 @@ platform generates their first drafts:
    defaults most products are developed against; taste-masking for paediatric
    syrups; fixed-dose combinations with existing therapies. A medicine that
    degrades in a district clinic's cupboard has not reached the patient.
+   *Implemented so far:* `production_estimate()` scales from a daily dose to
+   campaign tonnage, applies route yield, and converts an access-price target
+   into an implied API cost per kilogram. Its value is finding
+   order-of-magnitude blockers early — a programme that needs 280 tonnes of
+   bark discovers it in a second rather than in year three.
+
 3. **Access price** — the target cost per course, set before chemistry is
    locked. It is a *design constraint* on the molecule: step count, catalyst
    cost and starting-material availability are chosen against it. A medicine

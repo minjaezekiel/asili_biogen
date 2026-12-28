@@ -86,6 +86,28 @@ This is what stops the agent producing fluent, confident, wrong narratives — t
 specific failure mode that would discredit the whole platform on first contact
 with a real scientist.
 
+## What exists today
+
+Eleven tools, generated from one catalogue in `asili/services.py`. Adding a
+function there exposes it over MCP, the web API and the local-model agent at
+once — the schemas come from the signature, so the faces cannot drift apart.
+
+| Policy | Tools |
+|---|---|
+| discover | `find` · `get_plant` · `add_compound` · `evidence_scale` · `node_stats` |
+| analyse | `sustainability` · `extraction_plan` · `interaction_check` · `assay_plan` · `production_estimate` |
+| design | `derivatise` |
+
+Two ways to drive them:
+
+- **`asili mcp`** — stdio MCP server for Claude Desktop, Cursor, Cline, Zed.
+  Optional extra: `pip install "asili[mcp]"`.
+- **`asili ask "..."`** — a built-in loop against a local Ollama model. Needs
+  no extra dependency, because Ollama's chat endpoint is one POST and the
+  stdlib can make it. Ollama is **not** itself an MCP client, which is why
+  this second path exists: a researcher with a local model and no MCP client
+  can still drive the whole node.
+
 ## Beyond tools: resources and prompts
 
 Tools are the only part most MCP servers implement, and that leaves two

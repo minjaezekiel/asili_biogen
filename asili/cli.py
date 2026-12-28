@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 
 from . import evidence, seed, store
 
@@ -40,6 +41,24 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("explain", help="full provenance for one assertion")
     p.add_argument("assertion_id", type=int)
 
+    p = sub.add_parser("serve", help="open the web interface in a browser")
+    p.add_argument("--port", type=int, default=8787)
+    p.add_argument("--no-browser", action="store_true")
+
+    p = sub.add_parser("ask", help="ask a question; a local model drives the tools")
+    p.add_argument("question")
+    p.add_argument("--model", default="qwen3:8b", help="an Ollama model with tool support")
+    p.add_argument("--host", default="http://localhost:11434")
+    p.add_argument("--report", metavar="FILE.html",
+                   help="write a printable report of the answer")
+
+    p = sub.add_parser("report", help="write a printable dossier for one plant")
+    p.add_argument("species")
+    p.add_argument("-o", "--out", help="output file (default: <species>.html)")
+    p.add_argument("--author", default="")
+
+    sub.add_parser("mcp", help="run as an MCP server over stdio (for AI clients)")
+    sub.add_parser("models", help="list local models available through Ollama")
     sub.add_parser("stats", help="what this node holds")
     sub.add_parser("sustainability", help="plants needing a non-harvest supply route")
     sub.add_parser("evidence", help="the evidence ladder")
@@ -50,6 +69,30 @@ def main(argv: list[str] | None = None) -> int:
         for tier, meaning in evidence.TIERS.items():
             mark = "  <- prediction, never a fact" if tier == "C" else ""
             print(f"  {tier:<3} {meaning}{mark}")
+        return 0
+
+    if args.cmd == "serve":                         # owns its own connections
+        from . import web
+        web.serve(args.db, port=args.port, open_browser=not args.no_browser)
+        return 0
+
+    if args.cmd == "mcp":                           # speaks JSON-RPC on stdout
+        from . import mcp_server
+        mcp_server.run(args.db)
+        return 0
+
+    if args.cmd == "models":
+        from . import agent
+        found = agent.available()
+        if not found:
+            print("no local models found.\n"
+                  "  1. install Ollama      https://ollama.com\n"
+                  "  2. ollama serve\n"
+                  "  3. ollama pull qwen3:8b      (any tool-capable model)\n"
+                  "then: asili ask \"what does this node know about Moringa?\"")
+            return 1
+        for m in found:
+            print("  " + m)
         return 0
 
     con = store.connect(args.db)
@@ -65,7 +108,6 @@ def main(argv: list[str] | None = None) -> int:
 
 def _dispatch(args, con) -> int:
     if args.cmd == "load":
-        from pathlib import Path
         counts = seed.ingest(con, Path(args.file) if args.file else None)
         print(f"loaded {counts['plants']} plants, {counts['compounds']} compounds, "
               f"{counts['uses']} traditional uses (run {counts['run_id']})")
@@ -96,6 +138,50 @@ def _dispatch(args, con) -> int:
             print("no such assertion", file=sys.stderr)
             return 1
         print(json.dumps(out, indent=2, default=str))
+        return 0
+
+    if args.cmd == "ask":
+        from . import agent, report as rep
+        print(f"asking {args.model} ...")
+        try:
+            out = agent.ask(con, args.question, model=args.model, host=args.host)
+        except RuntimeError as exc:
+            print(exc, file=sys.stderr)
+            return 1
+        print("\n" + out["answer"] + "\n")
+        if args.report:
+            blocks = [rep.section(
+                "Answer", "".join(f"<p>{rep._e(x)}</p>"
+                                  for x in out["answer"].split("\n") if x.strip()))]
+            if out["trace"]:
+                blocks.append(rep.section("What was run", rep.table(
+                    ["Tool", "Arguments"],
+                    [[rep._e(t["tool"]), rep._e(json.dumps(t["args"]))]
+                     for t in out["trace"]])))
+                blocks.append(rep.note(
+                    f"Produced by {out['model']} over {out['rounds']} tool "
+                    f"calls on this node. A machine-assembled answer, not a "
+                    f"reviewed finding."))
+            Path(args.report).write_text(rep.render(
+                "Research note", args.question, blocks))
+            print(f"wrote {args.report} -- open it and press Ctrl/Cmd-P to "
+                  f"save as PDF")
+        return 0
+
+    if args.cmd == "report":
+        from . import report as rep, services
+        plant = services.get_plant(con, args.species)
+        if not plant:
+            print(f"no such plant: {args.species!r}", file=sys.stderr)
+            return 1
+        drugs = ["efavirenz", "rifampicin"] if plant.get("interaction_risk") else []
+        html = rep.plant_report(
+            plant, services.extraction_plan(con, plant["species"]),
+            [services.interaction_check(con, plant["species"], d) for d in drugs],
+            author=args.author)
+        out = Path(args.out or f"{plant['species'].replace(' ', '_')}.html")
+        out.write_text(html)
+        print(f"wrote {out} -- open it and press Ctrl/Cmd-P to save as PDF")
         return 0
 
     if args.cmd == "stats":

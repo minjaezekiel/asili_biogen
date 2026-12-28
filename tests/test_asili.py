@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from asili import evidence, seed, store  # noqa: E402
+from asili import evidence, seed, services, store  # noqa: E402
 
 
 def test_evidence_ladder():
@@ -75,6 +75,53 @@ def test_search_finds_a_plant(con):
     seed.ingest(con)
     assert any(h["ref"] == "Moringa oleifera"
                for h in store.search(con, "Moringa", kind="plant"))
+
+
+def test_dosing_arithmetic(con):
+    # 384.4 Da at 128 ug/mL -> 332.99 uM. Check both directions.
+    p = services.assay_plan(con, "x", mw=384.4, top_ug_ml=128.0, dilutions=4)
+    assert abs(p["top"]["uM"] - 332.986) < 0.01, p["top"]
+    assert [s["ug_per_ml"] for s in p["series"]] == [128.0, 64.0, 32.0, 16.0]
+    # halving the series also halves uM (values are rounded to 4 dp)
+    assert abs(p["series"][1]["uM"] - p["series"][0]["uM"] / 2) < 1e-3
+
+
+def test_dmso_blocker_refuses_a_meaningless_plate(con):
+    # 128 ug/mL of a 384 Da compound from a 10 mM stock needs 3.3% DMSO.
+    bad = services.assay_plan(con, "x", mw=384.4, top_ug_ml=128.0, stock_mm=10)
+    assert "BLOCKER" in bad, "a 3.3% DMSO plate was allowed through"
+    assert bad["dmso_pct_at_top"] > 1.0
+    # raising the stock fixes it
+    ok = services.assay_plan(con, "x", mw=384.4, top_ug_ml=128.0, stock_mm=100)
+    assert "BLOCKER" not in ok, ok.get("BLOCKER")
+
+
+def test_dosing_refuses_without_molecular_weight(con):
+    assert "error" in services.assay_plan(con, "mystery compound")
+
+
+def test_any_compound_not_only_plants(con):
+    services.add_compound(con, "ciprofloxacin", mw=331.3, origin="synthetic")
+    plan = services.assay_plan(con, "ciprofloxacin", stock_mm=100)
+    assert plan["mw"] == 331.3 and "series" in plan
+    assert services.derivatise(con, "ciprofloxacin", "solubility")["known_to_node"]
+
+
+def test_every_tool_declares_a_policy_and_schema():
+    names = {t["name"] for t in services.tool_schemas()}
+    assert names == set(services.CATALOGUE), "schema and catalogue disagree"
+    for name, (_fn, policy, desc) in services.CATALOGUE.items():
+        assert policy in ("discover", "analyse", "design", "simulate", "govern")
+        assert desc and desc[0].isupper(), name
+
+
+def test_predictions_are_labelled_C(con):
+    seed.ingest(con)
+    for out in (services.extraction_plan(con, "Artemisia annua"),
+                services.interaction_check(con, "Sutherlandia frutescens", "efavirenz"),
+                services.derivatise(con, "anything", "potency"),
+                services.production_estimate(con, "anything")):
+        assert out["evidence"] == "C", out
 
 
 if __name__ == "__main__":

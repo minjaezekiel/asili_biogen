@@ -287,6 +287,18 @@ natural core while fixing ADME defects: add a basic amine for solubility,
 remove the toxicophore, block the metabolic soft spot. Specific, boring,
 effective medicinal chemistry.
 
+*Implemented so far:* `derivatise(compound, problem)` returns the standard
+medicinal-chemistry moves for a named defect — solubility, metabolism,
+toxicity, potency or stability — with the reasoning for each. Its ceiling is
+stated in the output: these are **suggestions a chemist applies by hand**, not
+generated structures. Generative design and retrosynthesis need RDKit and
+REINVENT4 and are not yet wired in.
+
+**This path is not restricted to plant compounds.** `add_compound()` registers
+any molecule — synthetic, semi-synthetic or an approved medicine — and every
+downstream tool (dosing, derivatisation, production) treats it identically.
+The natural-product route is a strong starting point, not a constraint.
+
 **4 · Semi-synthesis from an abundant precursor.** The artemisinin route:
 a plant-derived precursor plus two or three synthetic steps gives a *better*
 drug (artesunate). Voacangine, the limonoids and the paradols are candidates
