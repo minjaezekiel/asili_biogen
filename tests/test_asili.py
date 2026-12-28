@@ -498,11 +498,19 @@ def test_runner_builds_the_right_command_for_each_runtime():
     from pathlib import Path as _P
 
     args = ["vina", "--help"]
-    mounts = {_P("/host/work"): "/work"}
+    host = _P("/host/work")
+    mounts = {host: "/work"}
+
+    # Built from the same Path, not written out as "/host/work:/work": on
+    # Windows that Path stringifies as \host\work, and a test that asserts
+    # the POSIX spelling fails there while the command it built was correct.
+    # The contract is "host path, colon, container path", whatever the host
+    # platform spells the first half as.
+    expected_mount = f"{host}:/work"
 
     d = runner._command("docker", "img@sha256:abc", args, mounts, "/work")
     assert d[:3] == ["docker", "run", "--rm"]
-    assert "-v" in d and "/host/work:/work" in d
+    assert "-v" in d and expected_mount in d
     assert d[-2:] == args
 
     # Regression, cost: ten minutes of a container that looked busy and was
@@ -517,7 +525,7 @@ def test_runner_builds_the_right_command_for_each_runtime():
 
     a = runner._command("apptainer", "img@sha256:abc", args, mounts, "/work")
     assert a[:2] == ["apptainer", "exec"]
-    assert "--bind" in a and "/host/work:/work" in a
+    assert "--bind" in a and expected_mount in a
     assert "docker://img@sha256:abc" in a, "apptainer needs a docker:// URI"
     assert a[-2:] == args
 
