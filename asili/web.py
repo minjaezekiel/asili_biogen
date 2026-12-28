@@ -16,7 +16,7 @@ import json
 import sys
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from . import report, services, store
 
@@ -64,6 +64,45 @@ dd{margin:0;}
       margin:.8rem 0;color:var(--warn);font-size:.92rem;}
 .flag.stop{border-color:var(--stop);color:var(--stop);}
 .spin{color:var(--mute);font-size:.9rem;}
+/* The live second counter: tabular figures so the number does not
+   jitter as it ticks, and the accent colour so it reads as active
+   rather than as a timestamp. */
+.el{font-variant-numeric:tabular-nums;color:var(--accent);}
+.note{margin-top:.2rem;font-style:italic;}
+.err{border-left:3px solid var(--accent);}
+/* The live trace. Monospace for the tool calls, because they are code
+   and reading them as prose is harder; the running step is accented so
+   the eye lands on what is happening now. */
+.step{border-left:2px solid var(--rule);padding:.3rem 0 .3rem .7rem;
+      margin:.1rem 0;font-size:.9rem;}
+.step.run{border-left-color:var(--accent);}
+.srow{display:flex;gap:.5rem;align-items:baseline;}
+.mark{color:var(--mute);font-size:.7rem;}
+.step.run .mark{color:var(--accent);}
+.sname{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+       flex:1;word-break:break-word;}
+.step details{margin:.3rem 0 .1rem;}
+.step summary{color:var(--mute);cursor:pointer;font-size:.85rem;}
+.step pre{background:#f7f5f0;border:1px solid var(--rule);padding:.6rem;
+          overflow-x:auto;font-size:.8rem;max-height:18rem;}
+/* The tool browser. Collapsed by default -- twenty-four open forms is
+   its own kind of hiding -- but every one of them is on the page. */
+.tier-h{font-size:.8rem;text-transform:uppercase;letter-spacing:.08em;
+        color:var(--mute);margin:1.4rem 0 .4rem;}
+.tool{border:1px solid var(--rule);border-radius:3px;margin:.3rem 0;
+      padding:.5rem .8rem;background:#fff;}
+.tool summary{cursor:pointer;}
+.tool code{font-size:.9rem;}
+.tdesc{color:var(--mute);font-size:.85rem;}
+.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(14rem,1fr));
+        gap:.5rem;margin:.7rem 0;}
+.field{display:flex;flex-direction:column;gap:.2rem;font-size:.85rem;}
+.field span{color:var(--mute);}
+.field i{font-style:normal;opacity:.7;}
+.field input{font-size:.9rem;padding:.4rem .5rem;}
+.tool pre{background:#f7f5f0;border:1px solid var(--rule);padding:.6rem;
+          overflow:auto;font-size:.8rem;max-height:26rem;}
+#toolbox,#lab{margin-top:2.5rem;}
 footer{max-width:46rem;margin:4rem auto 0;color:var(--mute);font-size:.82rem;
        border-top:1px solid var(--rule);padding-top:1rem;}
 a{color:var(--accent);}
@@ -76,15 +115,51 @@ a{color:var(--accent);}
 </header>
 <main>
   <div class="search">
-    <input id="q" placeholder="Try: Moringa, or bitter leaf, or malaria"
+    <input id="q" placeholder="Look up a name, or ask a question"
            autocomplete="off" autofocus>
-    <button onclick="search()">Search</button>
+    <button onclick="search()">Look up</button>
+    <button class="ghost" id="askbtn" onclick="ask()">Ask the AI</button>
   </div>
-  <p class="hint">Examples:
-    <b onclick="go('Artemisia annua')">Artemisia annua</b> ·
-    <b onclick="go('Prunus africana')">Prunus africana</b> ·
-    <b onclick="go('Sutherlandia frutescens')">Sutherlandia frutescens</b></p>
+  <p class="hint">Look up: <b onclick="go('Artemisia annua')">Artemisia annua</b>
+    &middot; <b onclick="go('Prunus africana')">Prunus africana</b>
+    &middot; <b onclick="go('Sutherlandia frutescens')">Sutherlandia frutescens</b></p>
+  <p class="hint">Ask:
+    <b onclick="askThis('Which plants in this node are used for fever, and what '
+      + 'is the evidence for each?')">which plants are used for fever?</b>
+    &middot; <b onclick="askThis('Write a report on Artemisia annua covering its '
+      + 'constituents, how to extract them, and what a laboratory should do next.'
+      )">write me a report on Artemisia annua</b></p>
+  <p class="hint" id="nomodel" hidden></p>
+  <div id="live" hidden></div>
   <div id="out"></div>
+  <section id="lab">
+    <h2 class="rep-h">Analyse your own results</h2>
+    <p class="spin">A plate-reader export, as CSV. Either shape works: one
+      row per well (<code>well,value</code>), or the grid the instrument
+      prints. The file is read in this page and sent to the node running on
+      your machine; it is not uploaded anywhere else.</p>
+    <div class="search">
+      <input type="file" id="csv" accept=".csv,.tsv,.txt">
+    </div>
+    <div class="search">
+      <input id="pos" value="A1,B1,C1" placeholder="untreated control wells">
+      <input id="neg" value="A12,B12,C12" placeholder="inhibited control wells">
+      <button onclick="ingest()">Check quality</button>
+    </div>
+    <p class="hint">Untreated wells give the full signal, inhibited wells
+      give the floor. Z&prime; is computed from the gap between them, and a
+      plate below 0.5 is rejected rather than reported with a caveat.
+      <b onclick="demoPlate()">load an example plate</b></p>
+    <div id="labout"></div>
+  </section>
+  <section id="toolbox">
+    <h2 class="rep-h">Everything this node can do</h2>
+    <p class="spin">All <span id="ntools">&mdash;</span> tools, with the
+      arguments each one takes. This is the same list an AI agent is given
+      over MCP: the browser gets no extra tools and no private ones. Run
+      any of them here and read the raw result.</p>
+    <div id="tools"></div>
+  </section>
   <section id="reports" hidden>
     <h2 class="rep-h">Saved reports</h2>
     <p class="spin">Written by an agent through <code>write_report</code>.
@@ -121,33 +196,141 @@ async function loadReports() {
 loadReports();
 q.addEventListener('keydown', e => { if (e.key === 'Enter') search(); });
 
+// Deep links: #q=moringa searches, #plant=Moringa%20oleifera opens a
+// record. A researcher can then send a colleague the exact view they
+// are looking at, which is how people actually share findings, and the
+// documentation screenshots become reproducible by anyone.
+// Called at the very bottom of this script, not here: it reaches
+// search(), which reaches the `let` bindings below. Function
+// declarations hoist but `let` does not, so running it from here throws
+// a ReferenceError before the page has drawn anything at all.
+function fromHash() {
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (h.get('plant')) { go(h.get('plant')); }
+  else if (h.get('ask')) { askThis(h.get('ask')); }
+  else if (h.get('demo') === 'plate') { demoPlate(); }
+  else if (h.get('q')) { q.value = h.get('q'); search(); }
+}
+addEventListener('hashchange', fromHash);
+
+// A live counter, so the page is visibly doing something. Docking a
+// library takes minutes, and a still screen during those minutes is
+// indistinguishable from a hung one -- which is how the first crash was
+// reported ("the browser kept restarting"). A ticking second count is
+// the cheapest honest signal there is: no streaming protocol, no
+// progress bar pretending to know a percentage it cannot know.
+let timer = null;
+function busy(label, note) {
+  clearInterval(timer);
+  const t0 = Date.now();
+  const tick = () => {
+    const s = Math.round((Date.now() - t0) / 1000);
+    out.innerHTML = `<p class="spin">${esc(label)}&hellip; `
+      + `<span class="el">${s}s</span></p>`
+      + (note ? `<p class="spin note">${esc(note)}</p>` : '');
+  };
+  tick();
+  timer = setInterval(tick, 1000);
+}
+function done() { clearInterval(timer); timer = null; }
+
+// Every failure the browser can see ends up here: the server returning
+// 500, the node being stopped mid-request, the machine losing its
+// network. Each one used to leave "Searching..." on screen for ever.
 async function call(tool, args) {
-  const r = await fetch('/api/call', {method:'POST',
-    headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({tool, args})});
-  return r.json();
+  try {
+    const r = await fetch('/api/call', {method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({tool, args})});
+    const body = await r.json().catch(() => ({error: `HTTP ${r.status}`}));
+    if (!r.ok) return {error: body.error || `HTTP ${r.status}`};
+    return body;
+  } catch (e) {
+    return {error: 'The node is not answering. Is `asili serve` still '
+                 + 'running in your terminal? (' + e.message + ')'};
+  }
 }
 function esc(s){const d=document.createElement('div');d.textContent=s??'';return d.innerHTML;}
 
+// One place that decides whether a result is a failure, so no caller
+// can forget to check and render an error object as though it were data.
+function failed(r) { return !r || r.error; }
+function showError(r) {
+  done();
+  out.innerHTML = `<div class="card err"><h3>That did not work</h3>`
+    + `<p>${esc(r && r.error ? r.error : 'no answer from the node')}</p></div>`;
+}
+
 async function search() {
   const term = q.value.trim(); if (!term) return;
-  out.innerHTML = '<p class="spin">Searching&hellip;</p>';
+  busy('Searching');
   const hits = await call('find', {query: term});
-  if (!hits || !hits.length) {
-    out.innerHTML = '<p class="spin">Nothing found. Try a species name, a '
-      + 'common name, or an ailment.</p>'; return; }
-  out.innerHTML = hits.map(h => `<div class="card" onclick="go('${esc(h.ref)}')">
+  done();
+  if (failed(hits)) return showError(hits);
+  if (!hits.length) return nothingFound(term);
+  // A loose match is not an answer. These rows share one word with the
+  // query and nothing more, so say so above them: a reader who typed a
+  // disease name must not read this list as a list of treatments.
+  const loose = hits[0].match === 'any';
+  const banner = loose
+    ? `<div class="card err"><h3>No record matches all of that</h3>`
+      + `<p>Nothing here contains every word of `
+      + `"${esc(term)}". Shown below are records sharing a single word `
+      + `with it. They are <b>not</b> answers to what you asked, and the `
+      + `node is not claiming any of them treats it.</p></div>`
+    : '';
+  out.innerHTML = banner + hits.map(h => `<div class="card" onclick="go('${esc(h.ref)}')">
       <h3>${esc(h.ref)}</h3>
       <p>${esc(h.kind)}${h.props && h.props.common && h.props.common.length
           ? ' &middot; ' + esc(h.props.common.join(', ')) : ''}</p></div>`).join('');
 }
 
+// What the node does and does not hold. A blank "nothing found" invites
+// the reader to conclude the software is broken, when usually the honest
+// answer is that nobody has put that data in yet -- and for some
+// questions, that the feature does not exist at all. Saying which is
+// which is the whole difference between a dead end and a contribution.
+const NOT_BUILT = [
+  [/phage|bacteriophage|viral cure|virus.*(bacteri|treat)/i,
+   'Phage therapy is not built. This node models small molecules binding '
+   + 'to protein targets; matching a phage to a bacterial strain is a '
+   + 'different kind of search and is on the roadmap, not in the code.'],
+  [/typhoid|salmonella|tuberculosis|cholera|malaria.*vaccine|vaccine/i,
+   'No records for that pathogen yet. The seed data is medicinal plants '
+   + 'and their constituents, not a pathogen database. Adding one is a '
+   + 'good first contribution -- see docs/07-roadmap.md.'],
+  [/dose|dosage|how much|mg.kg/i,
+   'Dosing is deliberately absent. Nothing in this node has been through '
+   + 'a clinical trial, so any number here would be an invented one.'],
+];
+
+async function nothingFound(term) {
+  let why = '';
+  for (const [re, msg] of NOT_BUILT) if (re.test(term)) { why = msg; break; }
+  const stats = await call('node_stats', {});
+  const held = failed(stats) ? '' :
+    `<p>This node holds ${stats.entities} entities and `
+    + `${stats.assertions} recorded claims. Everything in it is listed `
+    + `under Browse; nothing is hidden from you.</p>`;
+  out.innerHTML = `<div class="card"><h3>Nothing found for "${esc(term)}"</h3>`
+    + (why ? `<p>${esc(why)}</p>` : '')
+    + `<p>Searches that work here: a species name (<em>Artemisia annua</em>), `
+    + `a common name (<em>moringa</em>), an ailment named in a traditional `
+    + `use (<em>fever</em>, <em>wound</em>), or a compound `
+    + `(<em>artemisinin</em>).</p>`
+    + held + `</div>`;
+}
+
 async function go(species) {
   q.value = species;
-  out.innerHTML = '<p class="spin">Loading&hellip;</p>';
+  busy('Loading ' + species);
   const p = await call('get_plant', {species});
+  done();
+  if (failed(p)) return showError(p);
   if (!p) { out.innerHTML = '<p class="spin">Not a plant in this node.</p>'; return; }
+  busy('Reading the record for ' + species);
   const plan = await call('extraction_plan', {species: p.species});
+  done();
 
   let h = `<div class="panel"><h2>${esc(p.species)}</h2><dl>`;
   const add = (k,v) => { if (v && v.length) h += `<dt>${k}</dt><dd>${esc(v)}</dd>`; };
@@ -186,6 +369,459 @@ async function go(species) {
     </div>`;
   out.innerHTML = h;
 }
+
+// ---------------------------------------------------------------- ask
+//
+// The live view. Everything above this line is a lookup table: you type
+// a name, you get a record. That is useful and it is not what most
+// people come for. This is the part where you ask a question in your
+// own words and watch the work happen -- which tool the model reached
+// for, what it passed, what came back, in the order it happened.
+//
+// Showing the steps is not decoration. A model that drives scientific
+// tools must be auditable by the person relying on it, and a single
+// "here is your answer" at the end is not auditable by anyone. The
+// trace is the evidence that the answer came from this node's data and
+// not from the model's memory.
+
+const live = document.getElementById('live');
+let askModel = '';
+let steps = [];
+let runTimer = null;
+
+// Is an AI available at all? Said once, at the top, rather than after
+// someone has typed a question and waited.
+async function checkModels() {
+  let models = [];
+  try { models = await (await fetch('/api/models')).json(); } catch (e) {}
+  const btn = document.getElementById('askbtn');
+  const note = document.getElementById('nomodel');
+  if (models.length) {
+    // Whatever is actually installed, not a name hardcoded here. A
+    // button that fails because it asked for a model this machine does
+    // not have is worse than no button.
+    askModel = models[0];
+    btn.title = 'using ' + askModel;
+    btn.textContent = 'Ask ' + askModel.split(':')[0];
+    return;
+  }
+  btn.disabled = true;
+  note.hidden = false;
+  note.innerHTML = '<b>No local AI model found, so "Ask" is switched off.</b> '
+    + 'Look-up still works. To turn asking on, install Ollama from '
+    + '<a href="https://ollama.com">ollama.com</a>, then run '
+    + '<code>ollama pull qwen3:8b</code>. The model runs on your own '
+    + 'machine; nothing you type leaves it.';
+}
+// Kept as a promise, not fired and forgotten: ask() waits on it,
+// so a question sent from a deep link before the check returns
+// still goes to a model this machine actually has.
+const modelsReady = checkModels();
+
+function askThis(q) { document.getElementById('q').value = q; ask(); }
+
+// One step of the run, drawn as a row. Arguments and results are shown
+// in full behind a disclosure triangle: summarised by default so the
+// trace stays readable, complete when you want to check it.
+function stepRow(s) {
+  // The server's own measurement wins when it sent one: it timed the
+  // actual work, while the browser can only time what it observed.
+  const ms = s.serverMs != null ? s.serverMs : s.ms;
+  const dur = ms == null ? '' : `<span class="el">${(ms/1000).toFixed(1)}s</span>`;
+  const detail = s.detail
+    ? `<details><summary>what it passed and what came back</summary>`
+      + `<pre>${esc(s.detail)}</pre></details>` : '';
+  return `<div class="step ${esc(s.state)}">`
+    + `<div class="srow"><span class="mark">${s.state === 'run' ? '&#9679;' : '&#10003;'}`
+    + `</span><span class="sname">${esc(s.label)}</span>${dur}</div>`
+    + detail + `</div>`;
+}
+function draw() { live.innerHTML = steps.map(stepRow).join(''); }
+
+function short(v) {
+  const t = JSON.stringify(v);
+  if (t === undefined) return '';
+  return t.length > 70 ? t.slice(0, 70) + '\\u2026' : t;
+}
+
+async function ask() {
+  const question = document.getElementById('q').value.trim();
+  if (!question) return;
+  await modelsReady;
+  if (!askModel) return showError({error:
+    'No local model is installed, so there is nothing to ask. '
+    + 'Install Ollama from ollama.com and run `ollama pull qwen3:8b`.'});
+  done();                       // stop any look-up counter
+  clearInterval(runTimer);
+  steps = [];
+  out.innerHTML = '';
+  live.hidden = false;
+  const t0 = Date.now();
+
+  // The elapsed time of the step in flight updates every second, so the
+  // page is visibly alive during the long wait while a model thinks.
+  runTimer = setInterval(() => {
+    const last = steps[steps.length - 1];
+    if (last && last.state === 'run') { last.ms = Date.now() - last.t0; draw(); }
+  }, 250);
+
+  const finish = (label) => {
+    clearInterval(runTimer);
+    const last = steps[steps.length - 1];
+    if (last && last.state === 'run') { last.state = 'ok'; last.ms = Date.now() - last.t0; }
+    if (label) steps.push({state:'ok', label, ms: Date.now() - t0, t0});
+    draw();
+  };
+
+  let src;
+  try {
+    src = new EventSource('/api/ask?q=' + encodeURIComponent(question)
+                        + '&model=' + encodeURIComponent(askModel));
+  } catch (e) { return showError({error: e.message}); }
+
+  src.onmessage = (ev) => {
+    let e; try { e = JSON.parse(ev.data); } catch (_) { return; }
+    const last = steps[steps.length - 1];
+    if (last && last.state === 'run') { last.state = 'ok'; last.ms = Date.now() - last.t0; }
+
+    if (e.type === 'ask') {
+      steps.push({state:'ok', label:`asked ${e.model}`, t0:Date.now(), ms:0});
+    } else if (e.type === 'thinking') {
+      steps.push({state:'run', label:'the model is deciding what to do', t0:Date.now(), ms:0});
+    } else if (e.type === 'tool') {
+      steps.push({state:'run', label:`running ${e.name}(${short(e.args)})`,
+                  t0:Date.now(), ms:0});
+    } else if (e.type === 'thought') {
+      if (last) last.serverMs = e.ms;
+    } else if (e.type === 'result') {
+      const last2 = steps[steps.length - 1];
+      if (last2) {
+        last2.detail = JSON.stringify({args:e.args, result:e.result}, null, 2);
+        last2.serverMs = e.ms;
+      }
+    } else if (e.type === 'answer') {
+      finish(null);
+      showAnswer(e.text, question);
+    } else if (e.type === 'error') {
+      finish(null);
+      src.close();
+      showError({error: e.text});
+    } else if (e.type === 'done') {
+      finish(`finished after ${e.rounds} tool ${e.rounds === 1 ? 'round' : 'rounds'}`);
+      src.close();
+    }
+    draw();
+  };
+  // An EventSource reconnects by default. There is nothing to reconnect
+  // to here -- the run is over -- so close it and say what happened.
+  src.onerror = () => {
+    src.close();
+    clearInterval(runTimer);
+    const last = steps[steps.length - 1];
+    if (last && last.state === 'run') {
+      last.state = 'ok';
+      steps.push({state:'ok', label:'the connection to the node ended', ms:0});
+      draw();
+    }
+  };
+}
+
+// The answer, plus the one button that turns it into something a
+// supervisor or a journal can read: a self-contained printable report,
+// written by the same write_report tool an agent would call over MCP.
+function showAnswer(text, question) {
+  out.innerHTML = `<div class="card"><h3>Answer</h3>`
+    + `<p>${esc(text).replace(/\\n/g, '<br>')}</p></div>`
+    + `<div class="search"><button onclick="saveReport()">`
+    + `Save this as a printable report</button></div>`;
+  out.dataset.answer = text;
+  out.dataset.question = question;
+}
+
+async function saveReport() {
+  busyIn(out, 'Writing the report');
+  // Section keys are `heading` and `body`, and `question` is required:
+  // exactly the contract write_report gives an agent over MCP. This
+  // button is not a private path into the node, it is the ordinary one.
+  const r = await call('write_report', {
+    title: out.dataset.question.slice(0, 80),
+    question: out.dataset.question,
+    sections: [
+      {heading: 'Answer', body: out.dataset.answer},
+      {heading: 'How this was produced',
+       body: 'A model running on this machine chose and ran the tools '
+           + 'listed below, through the same interface an external agent '
+           + 'uses over MCP. Every claim carries its evidence tier.'},
+      {heading: 'What the model actually did',
+       body: steps.map(s => s.label).join('; ')},
+    ],
+  });
+  if (failed(r)) return showError(r);
+  out.innerHTML = `<div class="card"><h3>Report saved</h3>`
+    + `<p>${esc(r.sha256.slice(0,12))} &middot; `
+    + `<a href="${esc(r.url_on_a_running_node)}" target="_blank">open it</a>, `
+    + `then use your browser's Print to save it as a PDF.</p></div>`;
+  loadReports();
+}
+
+// busy(), but into any element: the answer panel has its own spinner
+// while the look-up spinner may be running elsewhere.
+function busyIn(el, label) {
+  el.innerHTML = `<p class="spin">${esc(label)}&hellip;</p>`;
+}
+
+// ------------------------------------------------------- your own data
+//
+// The other half of the question "how do I use this": not looking things
+// up, but bringing a measurement in. A plate-reader CSV is the real
+// first artefact of a wet lab, so that is the door. It goes through
+// ingest_plate, the same QC gate the CLI uses, and the same gate an
+// agent must pass over MCP -- there is no softer path for the browser.
+//
+// The file never leaves the machine: FileReader reads it here and the
+// text goes to the node on localhost. Saying so matters, because the
+// people this is for are often working with unpublished results.
+
+let lastPlate = null;
+
+function wellList(id) {
+  return document.getElementById(id).value
+    .split(',').map(w => w.trim().toUpperCase()).filter(Boolean);
+}
+
+async function ingest(text) {
+  const el = document.getElementById('labout');
+  if (text === undefined) {
+    const f = document.getElementById('csv').files[0];
+    if (!f) { el.innerHTML = '<p class="spin">Choose a CSV first.</p>'; return; }
+    try {
+      text = await f.text();
+    } catch (e) {
+      el.innerHTML = `<div class="card err"><h3>Could not read that file</h3>`
+        + `<p>${esc(e.message)}</p></div>`;
+      return;
+    }
+  }
+  busyIn(el, 'Parsing and checking the plate');
+  const r = await call('ingest_plate', {
+    csv_text: text,
+    positive_controls: wellList('pos'),
+    negative_controls: wellList('neg'),
+  });
+  if (failed(r)) { el.innerHTML = ''; return showError(r); }
+  lastPlate = r;
+  renderPlate(r);
+}
+
+// The verdict, in the order a person needs it: did it pass, on what
+// number, and what was wrong if not. A rejected plate is not a failure
+// of the software and the wording should not suggest it is.
+function renderPlate(r) {
+  const el = document.getElementById('labout');
+  const ok = r.passed;
+  const c = r.checks || {};
+  const edge = c.edge || {};
+  const rows = [];
+  if (c.z_prime != null) rows.push(["Z&prime;", c.z_prime.toFixed(4)]);
+  if (r.layout) rows.push(["Layout read", esc(r.layout)]);
+  if (r.n_wells != null) rows.push(["Wells read", r.n_wells]);
+  if (c.controls_overlap != null)
+    rows.push(["Controls overlap", c.controls_overlap ? "yes" : "no"]);
+  if (edge.ratio != null)
+    rows.push(["Edge / interior", edge.ratio.toFixed(3)
+      + (edge.flagged ? " &mdash; flagged" : "")]);
+  if (r.unreadable_cells && r.unreadable_cells.length)
+    rows.push(["Cells skipped", r.unreadable_cells.length]);
+
+  const reasons = (r.failures || []).map(x => `<li>${esc(x)}</li>`).join('');
+  el.innerHTML = `<div class="card${ok ? '' : ' err'}">`
+    + `<h3>${esc(r.verdict || (ok ? 'Plate accepted' : 'Plate rejected'))}</h3>`
+    + `<table>${rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}`
+    + `</table>`
+    + (reasons ? `<ul>${reasons}</ul>` : '')
+    + (edge.advice ? `<p class="spin">${esc(edge.advice)}</p>` : '')
+    + (ok ? '' : `<p>Nothing is recorded from a rejected plate. Repeat it
+         rather than reporting it with a caveat: a bad plate that reaches
+         the model teaches the wrong thing, and from then on the error is
+         invisible.</p>`)
+    + `</div>`
+    + `<div class="search">`
+    + `<button onclick="askPlate()">Ask the AI about this plate</button>`
+    + `<button class="ghost" onclick="platePdf()">Save as a printable report</button>`
+    + `</div>`;
+}
+
+// Hand the model the numbers, not a description of them. It then uses
+// the ordinary tools -- fit_curve, record_result -- on real values.
+function askPlate() {
+  if (!lastPlate) return;
+  const wells = lastPlate.wells || {};
+  const sample = Object.entries(wells).slice(0, 96)
+    .map(([w, v]) => `${w}=${v}`).join(' ');
+  const z = (lastPlate.checks || {}).z_prime;
+  askThis(
+    `I ran a plate. Quality control ${lastPlate.passed ? 'passed' : 'failed'}`
+    + (z != null ? ` with Z-prime ${z.toFixed(3)}` : '')
+    + `. The readings are: ${sample}. Untreated controls `
+    + `${wellList('pos').join(',')}, inhibited controls `
+    + `${wellList('neg').join(',')}. Tell me what this plate shows, say `
+    + `plainly whether it can be trusted, and what I should do next.`);
+}
+
+// A report carrying the plate map itself, drawn by the node as inline
+// SVG so the file stays self-contained and prints the same everywhere.
+async function platePdf() {
+  if (!lastPlate) return;
+  const el = document.getElementById('labout');
+  busyIn(el, 'Writing the report');
+  const r = await call('write_report', {
+    title: 'Plate QC report',
+    question: 'Does this plate pass quality control, and what does it show?',
+    sections: [
+      {heading: 'Verdict',
+       body: lastPlate.passed
+         ? 'This plate passed quality control.'
+         : 'This plate was rejected by quality control and nothing from it '
+           + 'has been recorded.'},
+      {figure: 'plate', wells: lastPlate.wells, heading: 'Plate readings',
+       caption: ((lastPlate.checks || {}).z_prime != null)
+         ? `Z-prime ${lastPlate.checks.z_prime.toFixed(4)}. `
+           + `${lastPlate.n_wells} wells.` : ''},
+    ],
+  });
+  if (failed(r)) { el.innerHTML = ''; return showError(r); }
+  el.innerHTML = `<div class="card"><h3>Report saved</h3>`
+    + `<p><a href="${esc(r.url_on_a_running_node)}" target="_blank">open it</a>,`
+    + ` then use your browser's Print to save it as a PDF.</p></div>`;
+  loadReports();
+}
+
+// A plate anyone can try without owning a plate reader. Eight untreated
+// wells high, eight inhibited wells low, a dose series between them --
+// enough for Z-prime to mean something and for a curve to be fitted.
+function demoPlate() {
+  const rows = ['A','B','C','D','E','F','G','H'];
+  const lines = ['well,value'];
+  for (const [ri, row] of rows.entries()) {
+    for (let col = 1; col <= 12; col++) {
+      let v;
+      if (col === 1) v = 1.00 + (ri % 3) * 0.012;        // untreated
+      else if (col === 12) v = 0.05 + (ri % 3) * 0.010;  // fully inhibited
+      else {
+        const dose = Math.pow(10, (col - 2) / 2.5 - 1);  // 0.1 -> ~40 uM
+        v = 0.05 + 0.95 / (1 + dose / 2.0) + (ri % 3) * 0.008;
+      }
+      lines.push(`${row}${col},${v.toFixed(4)}`);
+    }
+  }
+  document.getElementById('pos').value = 'A1,B1,C1,D1,E1,F1,G1,H1';
+  document.getElementById('neg').value = 'A12,B12,C12,D12,E12,F12,G12,H12';
+  ingest(lines.join('\\n'));
+}
+
+// ----------------------------------------------------------- the tools
+//
+// Every tool, listed and runnable, with a form built from the tool's own
+// JSON schema. Written this way for one reason: a hand-built panel per
+// tool means the UI shows whichever features somebody remembered, and
+// the rest -- docking, screening, structures, derivatisation, hit rates
+// -- stay invisible to anyone who is not reading the source. That is
+// the same failure as a screening run that shows only the top ten: the
+// user is quietly shown a subset and never told what was left out.
+//
+// So the list is generated. A tool added to services.py tomorrow
+// appears here with no change to this file.
+
+async function loadTools() {
+  let cat = [];
+  try { cat = await (await fetch('/api/tools')).json(); } catch (e) { return; }
+  document.getElementById('ntools').textContent = cat.length;
+
+  // Grouped by policy tier, in the order work actually happens, so the
+  // list reads as a workflow rather than as an alphabetical dump.
+  const order = ['discover', 'analyse', 'design', 'simulate', 'record', 'govern'];
+  const groups = {};
+  for (const t of cat) (groups[t.policy] = groups[t.policy] || []).push(t);
+
+  const tiers = Object.keys(groups).sort(
+    (a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99));
+
+  document.getElementById('tools').innerHTML = tiers.map(tier =>
+    `<h3 class="tier-h">${esc(tier)}</h3>` + groups[tier].map(toolCard).join('')
+  ).join('');
+}
+
+function toolCard(t) {
+  const props = (t.schema && t.schema.properties) || {};
+  const required = (t.schema && t.schema.required) || [];
+  const fields = Object.entries(props).map(([name, spec]) => {
+    const req = required.includes(name);
+    const type = spec.type === 'array'
+      ? `list of ${(spec.items && spec.items.type) || 'value'}, comma separated`
+      : (spec.type || 'string');
+    return `<label class="field"><span>${esc(name)}`
+      + `${req ? '' : ' <i>optional</i>'}</span>`
+      + `<input data-tool="${esc(t.name)}" data-arg="${esc(name)}"`
+      + ` data-type="${esc(spec.type || 'string')}"`
+      + ` placeholder="${esc(type)}"></label>`;
+  }).join('');
+
+  return `<details class="tool"><summary><code>${esc(t.name)}</code>`
+    + ` <span class="tdesc">${esc(t.description.replace(/^\\[\\w+\\]\\s*/, ''))}`
+    + `</span></summary>`
+    + (fields ? `<div class="fields">${fields}</div>`
+              : `<p class="spin">Takes no arguments.</p>`)
+    + `<div class="search"><button onclick="runTool('${esc(t.name)}')">Run`
+    + `</button></div><div id="r-${esc(t.name)}"></div></details>`;
+}
+
+// Values come out of text inputs as strings. The schema says what each
+// one should be, so convert here rather than making every user type
+// valid JSON -- and if a number will not parse, say so against that
+// field instead of sending nonsense to the node.
+function collectArgs(name) {
+  const args = {};
+  const bad = [];
+  document.querySelectorAll(`input[data-tool="${CSS.escape(name)}"]`).forEach(el => {
+    const raw = el.value.trim();
+    if (!raw) return;
+    const t = el.dataset.type;
+    if (t === 'integer' || t === 'number') {
+      const n = Number(raw);
+      if (Number.isNaN(n)) { bad.push(`${el.dataset.arg} is not a number`); return; }
+      args[el.dataset.arg] = t === 'integer' ? Math.round(n) : n;
+    } else if (t === 'array') {
+      args[el.dataset.arg] = raw.split(',').map(x => x.trim()).filter(Boolean);
+    } else if (t === 'boolean') {
+      args[el.dataset.arg] = /^(true|yes|1)$/i.test(raw);
+    } else {
+      args[el.dataset.arg] = raw;
+    }
+  });
+  return {args, bad};
+}
+
+async function runTool(name) {
+  const el = document.getElementById('r-' + name);
+  const {args, bad} = collectArgs(name);
+  if (bad.length) {
+    el.innerHTML = `<div class="card err"><p>${esc(bad.join('; '))}</p></div>`;
+    return;
+  }
+  const t0 = Date.now();
+  busyIn(el, `Running ${name}`);
+  const r = await call(name, args);
+  const secs = ((Date.now() - t0) / 1000).toFixed(1);
+  // The raw result, in full. Docking returns every pose, screening every
+  // candidate including the failures: truncating it here would undo the
+  // one guarantee the node makes about its own output.
+  el.innerHTML = `<p class="spin">${esc(name)} finished in `
+    + `<span class="el">${secs}s</span></p>`
+    + `<pre>${esc(JSON.stringify(r, null, 2))}</pre>`;
+}
+loadTools();
+
+fromHash();  // last: everything it touches is defined by here
 </script></body></html>"""
 
 
@@ -282,15 +918,42 @@ class Handler(BaseHTTPRequestHandler):
                 for r in rows
             ]
             return self._send(json.dumps(listing[::-1]).encode(), "application/json")
+        # The whole catalogue, schemas included. The page builds a form
+        # per tool from this, so every tool the node has is reachable
+        # from the browser the day it is written -- nobody has to
+        # remember to add a panel, and nothing stays hidden behind the
+        # handful of buttons somebody thought to build.
         if path == "/api/tools":
-            cat = {
-                n: {"policy": p, "description": d}
-                for n, (_, p, d) in services.CATALOGUE.items()
-            }
+            schemas = {t["name"]: t["inputSchema"] for t in services.tool_schemas()}
+            cat = [
+                {
+                    "name": n,
+                    "policy": pol,
+                    "description": desc,
+                    "schema": schemas.get(n, {}),
+                }
+                for n, (_fn, pol, desc) in sorted(services.CATALOGUE.items())
+            ]
             return self._send(json.dumps(cat).encode(), "application/json")
         # Reports an agent wrote, addressed by content hash. The hash is
         # the address on purpose: the same report always has the same URL,
         # so it can be cited in a paper and re-fetched years later.
+        # The live view. A question goes in, and every step of the work
+        # comes back as it happens rather than all at once at the end:
+        # which tool the model chose, what it passed, what came back.
+        # Server-sent events, because they are one HTTP response and a
+        # stdlib server can write them -- no websocket, no dependency.
+        # Which local models exist, so the page can say up front whether
+        # asking is even possible. Promising an AI and then failing when
+        # the question is sent is worse than saying so at the start.
+        if path == "/api/models":
+            from . import agent
+
+            return self._send(
+                json.dumps(agent.available()).encode(), "application/json"
+            )
+        if path == "/api/ask":
+            return self._ask(parse_qs(urlparse(self.path).query))
         if path.startswith("/report/blob/"):
             sha = unquote(path[len("/report/blob/") :]).strip().lower()
             # A path component reaches the filesystem through blob_path, so
@@ -309,6 +972,49 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(b"not found", "text/plain", 404)
             return self._send(html.encode(), "text/html; charset=utf-8")
         self._send(b"not found", "text/plain", 404)
+
+    def _ask(self, params):
+        """Stream one agent run to the browser as server-sent events.
+
+        Each event is one line of JSON. The browser renders them as they
+        arrive, so a run that takes two minutes shows two minutes of
+        work instead of two minutes of nothing. The connection staying
+        open *is* the progress indicator: if it closes, the run ended.
+
+        Nothing here raises. A missing model, an unreachable Ollama, a
+        bug in a tool -- each becomes an `error` event the page can
+        display, because a half-written event stream shows the user a
+        frozen page with no explanation.
+        """
+        from . import agent
+
+        question = (params.get("q") or [""])[0].strip()
+        model = (params.get("model") or ["qwen3:8b"])[0]
+
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "close")
+        self.end_headers()
+
+        def emit(event):
+            self.wfile.write(f"data: {json.dumps(event, default=str)}\n\n".encode())
+            self.wfile.flush()
+
+        if not question:
+            emit({"type": "error", "text": "no question given"})
+            return
+        try:
+            result = agent.ask(
+                self._con(),
+                question,
+                model=model,
+                verbose=False,
+                on_event=emit,
+            )
+            emit({"type": "done", "rounds": result["rounds"]})
+        except Exception as exc:  # noqa: BLE001 -- must reach the page as text
+            emit({"type": "error", "text": f"{exc}"})
 
     def _post(self):
         """Run one tool and return its result as JSON.

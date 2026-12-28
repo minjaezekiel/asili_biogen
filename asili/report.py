@@ -90,9 +90,26 @@ def tier_badge(t: str) -> str:
     )
 
 
-def section(title: str, body: str) -> str:
-    """One report section. `body` is trusted HTML; escape before passing it."""
-    return f"<h2>{escape(title)}</h2>\n{body}"
+def section(title: str, body: str, badge: str = "") -> str:
+    """One report section.
+
+    The title is escaped, always: plant names and drug names reach this
+    from a YAML file a stranger may have edited, and a report is a thing
+    people open in a browser. Markup that belongs in the heading -- an
+    evidence badge -- goes through `badge`, which is the only part
+    trusted as HTML. Concatenating a badge onto `title` instead prints
+    the tag itself, which is what this heading used to do.
+
+    Args:
+        title: heading text, escaped here.
+        body: trusted HTML; escape before passing it.
+        badge: trusted HTML appended inside the heading, e.g. tier_badge.
+
+    Returns:
+        The section's HTML.
+
+    """
+    return f"<h2>{escape(title)}{badge}</h2>\n{body}"
 
 
 def table(headers: list[str], rows: list[list[str]]) -> str:
@@ -241,13 +258,13 @@ def plant_report(
             + "</ul>"
         )
         body += note(extraction["note"])
-        blocks.append(section("Extraction plan  " + tier_badge("C"), body))
+        blocks.append(section("Extraction plan ", body, tier_badge("C")))
 
     for ic in interactions or []:
         kind = "stop" if ic["shared_pathway"] else "warn"
         body = note(f"{ic['drug']} ({ic['drug_class']}): {ic['flag']}", kind)
         body += note(ic["ceiling"])
-        blocks.append(section(f"Interaction: {ic['drug']}  " + tier_badge("C"), body))
+        blocks.append(section(f"Interaction: {ic['drug']} ", body, tier_badge("C")))
 
     prov = plant.get("traditional_uses") or []
     if prov:

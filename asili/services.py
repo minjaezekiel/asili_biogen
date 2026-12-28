@@ -108,6 +108,8 @@ def get_plant(con, species: str) -> dict | None:
         # happens to share a word with the database does not.
         wanted = species.strip().lower()
         for m in store.search(con, species, kind="plant", limit=5):
+            if m.get("match") != "all":
+                continue  # a single shared word is not a name match
             found = m["ref"].lower()
             if wanted in found or found in wanted:
                 e = store.get_entity(con, "plant", m["ref"])
@@ -1112,6 +1114,12 @@ def ingest_plate(
     )
     verdict["layout"] = plate["layout"]
     verdict["unreadable_cells"] = plate.get("skipped", [])
+    # The readings themselves come back too. Without them a caller holds
+    # a verdict about data it cannot see: the web UI cannot draw the
+    # plate, a model cannot reason about which wells look wrong, and
+    # nobody can check the QC call. The whole point of the gate is that
+    # its evidence is visible.
+    verdict["wells"] = plate["wells"]
     return verdict
 
 

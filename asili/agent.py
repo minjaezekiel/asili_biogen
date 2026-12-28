@@ -12,6 +12,7 @@ both faces call the same services.CATALOGUE.
 from __future__ import annotations
 
 import json
+import time
 import urllib.error
 import urllib.request
 
@@ -71,8 +72,44 @@ def ask(
     max_rounds: int = 8,
     verbose: bool = True,
     timeout: int = DEFAULT_TIMEOUT,
+    on_event=None,
 ) -> dict:
-    """Run a question to completion. Returns the answer and the full trace."""
+    """Run a question to completion. Returns the answer and the full trace.
+
+    Args:
+        con: an open connection.
+        question: what to ask, in plain language.
+        model: an Ollama model that supports tool calling.
+        host: where Ollama is listening.
+        max_rounds: give up after this many tool rounds.
+        verbose: print each tool call to stdout (the CLI's live view).
+        timeout: seconds to wait for one model response.
+        on_event: called as the run happens, with one dict per step:
+            {"type": "ask"}       the question went to the model
+            {"type": "thinking"}  waiting for the model to respond
+            {"type": "tool", "name", "args"}       about to run a tool
+            {"type": "result", "name", "summary"}  that tool came back
+            {"type": "answer", "text"}             the model concluded
+            {"type": "error", "text"}              the run failed
+            This is what lets a watcher see the work as it is done
+            rather than after. Without it the web UI can only show a
+            spinner for however long the model takes, which is how a
+            working node comes to look like a hung one.
+
+    Returns:
+        A dict with `answer`, `trace`, `model` and `rounds`.
+
+    """
+
+    def say(**event):
+        """Report one step, and never let a watcher's failure stop the run."""
+        if on_event is None:
+            return
+        try:
+            on_event(event)
+        except Exception:  # noqa: BLE001 -- a closed browser must not end this
+            pass
+
     installed = available(host)
     if installed and model not in installed:
         raise RuntimeError(
@@ -100,7 +137,13 @@ def ask(
     ]
     trace: list[dict] = []
 
+    say(type="ask", question=question, model=model)
     for _ in range(max_rounds):
+        # Timed here rather than in the browser: this is the real cost of
+        # the step, and it is the same number whoever is watching -- a
+        # terminal, a browser, or a log read tomorrow.
+        say(type="thinking")
+        t0 = time.monotonic()
         try:
             resp = _post(
                 f"{host}/api/chat",
@@ -130,10 +173,12 @@ def ask(
                 f"e.g. `ollama pull qwen3:8b`. ({exc})"
             ) from exc
 
+        say(type="thought", ms=round((time.monotonic() - t0) * 1000))
         msg = resp.get("message", {})
         messages.append(msg)
         calls = msg.get("tool_calls") or []
         if not calls:
+            say(type="answer", text=msg.get("content", "").strip())
             return {
                 "answer": msg.get("content", "").strip(),
                 "trace": trace,
@@ -167,6 +212,8 @@ def ask(
                     continue
             if not isinstance(args, dict):
                 args = {}
+            say(type="tool", name=name, args=args)
+            t1 = time.monotonic()
             try:
                 result = services.call(con, name, args)
             except Exception as exc:  # noqa: BLE001 -- a bad call must not end the run
@@ -175,6 +222,13 @@ def ask(
                 print(
                     f"  -> {name}({', '.join(f'{k}={v!r}' for k, v in args.items())})"
                 )
+            say(
+                type="result",
+                name=name,
+                args=args,
+                result=result,
+                ms=round((time.monotonic() - t1) * 1000),
+            )
             trace.append({"tool": name, "args": args, "result": result})
             messages.append(
                 {

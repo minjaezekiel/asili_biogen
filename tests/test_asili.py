@@ -4,12 +4,13 @@ ponytail: asserts in __main__, no pytest required. Add a framework when there
 are enough tests to need fixtures.
 """
 
+import pathlib
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from asili import chem, dock, evidence, runner, seed, services, store  # noqa: E402
+from asili import agent, chem, dock, evidence, runner, seed, services, store, web  # noqa: E402
 
 
 def test_evidence_ladder():
@@ -1136,6 +1137,142 @@ def test_the_cli_never_shows_a_traceback():
     text = err.getvalue()
     assert text.startswith("error:")
     assert "Traceback" not in text
+
+
+def test_the_page_reads_keys_the_tools_actually_return(con):
+    """The UI and the tools must agree on the shape of a result.
+
+    The page read `z_prime` and `edge_ratio` off the top level of an
+    ingest_plate verdict for a while. Both live under `checks`, so a
+    plate that passed displayed no Z-prime at all and the report caption
+    came out blank -- silently, because JavaScript is happy to read
+    undefined. Nothing in the test suite noticed. This does.
+    """
+    rows = "ABCDEFGH"
+    lines = ["well,value"]
+    for ri, row in enumerate(rows):
+        for col in range(1, 13):
+            if col == 1:
+                v = 1.00 + (ri % 3) * 0.012
+            elif col == 12:
+                v = 0.05 + (ri % 3) * 0.010
+            else:
+                dose = 10 ** ((col - 2) / 2.5 - 1)
+                v = 0.05 + 0.95 / (1 + dose / 2.0) + (ri % 3) * 0.008
+            lines.append(f"{row}{col},{v:.4f}")
+
+    verdict = services.call(
+        con,
+        "ingest_plate",
+        {
+            "csv_text": "\n".join(lines),
+            "positive_controls": [c + "1" for c in rows],
+            "negative_controls": [c + "12" for c in rows],
+        },
+    )
+    assert verdict["passed"], verdict
+    # exactly the paths renderPlate() walks
+    assert verdict["checks"]["z_prime"] > 0.5
+    assert verdict["checks"]["edge"]["ratio"] > 0
+    assert "advice" in verdict["checks"]["edge"]
+    assert verdict["n_wells"] == 96
+    assert verdict["verdict"] and isinstance(verdict["failures"], list)
+    # and the wells, without which the page cannot draw the plate
+    assert len(verdict["wells"]) == 96
+
+    # the two report shapes the page submits, with the real key names
+    rep = services.call(
+        con,
+        "write_report",
+        {
+            "title": "Plate QC report",
+            "question": "Does this plate pass?",
+            "sections": [
+                {"heading": "Verdict", "body": "passed"},
+                {"figure": "plate", "wells": verdict["wells"], "heading": "Plate"},
+            ],
+        },
+    )
+    assert rep["written"] and not rep.get("unknown_sections"), rep
+    assert rep["sections_rendered"] == 2, "a section the page sends was dropped"
+    # Every read must go through `checks`; these are the shapes that
+    # silently return undefined in a browser.
+    for wrong in ("r.z_prime", "lastPlate.z_prime", "r.edge_ratio", "r.reasons"):
+        assert wrong not in web.PAGE, f"the page reads {wrong}, which is never set"
+
+
+def test_the_page_script_survives_being_a_python_string():
+    """PAGE is a plain string, so Python eats single backslashes in it.
+
+    Writing /\n/g in the JavaScript gives the browser a literal newline
+    inside a regex, which is a syntax error that silently disables the
+    entire script -- the page then renders and does nothing at all. Every
+    backslash in PAGE must therefore be doubled in the source.
+    """
+    src = pathlib.Path(web.__file__).read_text()
+    literal = src.split('PAGE = """', 1)[1].split('"""', 1)[0]
+    i, bad = 0, []
+    while i < len(literal):
+        if literal[i] == "\\":
+            if i + 1 < len(literal) and literal[i + 1] == "\\":
+                i += 2  # a properly doubled backslash
+                continue
+            bad.append(literal[max(0, i - 40) : i + 10])
+        i += 1
+    assert not bad, "single backslash in PAGE, Python will eat it: " + repr(bad)
+
+
+def test_the_live_trace_cannot_be_quietly_dropped(con):
+    """Watching the model work is the point of the ask view.
+
+    If the stream stops reporting steps, the page falls back to a
+    spinner and the run becomes unauditable. These are the event names
+    the agent emits and the page listens for; they must not drift apart.
+    """
+    import inspect
+
+    emitted = inspect.getsource(agent.ask)
+    for name in ("ask", "thinking", "tool", "result", "answer"):
+        assert f'type="{name}"' in emitted, f"agent stopped emitting {name}"
+        assert f"'{name}'" in web.PAGE, f"the page stopped listening for {name}"
+
+
+def test_a_heading_badge_renders_but_a_heading_name_cannot(con):
+    """The tier badge must be markup; a plant's name must never be.
+
+    These pull in opposite directions in the same heading, which is how
+    the badge came to be printed as literal <span ...> text on screen.
+    One escaped argument, one trusted argument, both checked here.
+    """
+    from asili import report
+
+    seed.ingest(con)
+    html = report.dossier_for(con, "Artemisia annua")
+    assert '<span class="tier C"' in html, "the badge should be rendered markup"
+    assert "&lt;span" not in html, "the badge is being escaped into view"
+
+    # and the escaped half still holds
+    evil = report.section("<script>alert(1)</script>", "<p>body</p>")
+    assert "&lt;script&gt;" in evil and "<script>" not in evil
+
+
+def test_a_loose_match_is_labelled_as_one(con):
+    """A record sharing one word with a question is not an answer to it.
+
+    "viral cure for bacteria typhoid" matches several plants through a
+    single word. Unlabelled, that list reads as a list of typhoid
+    treatments, which the node knows nothing about. The tag is what lets
+    every face say so.
+    """
+    seed.ingest(con)
+    exact = store.search(con, "Artemisia annua")
+    assert exact and all(h["match"] == "all" for h in exact)
+
+    loose = store.search(con, "viral cure for bacteria typhoid")
+    assert loose, "the fallback should still find something"
+    assert all(h["match"] == "any" for h in loose)
+    # and the UI must be showing the distinction, not quietly dropping it
+    assert "not</b> answers" in web.PAGE
 
 
 def test_a_search_phrase_cannot_conjure_a_plant(con):

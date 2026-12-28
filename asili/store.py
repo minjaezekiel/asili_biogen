@@ -418,6 +418,16 @@ def search(con, query: str, kind: str | None = None, limit: int = 20) -> list[di
     about bacteria; so a precise match is preferred when one exists and a
     broad one is the fallback.
 
+    Every row carries a `match` key saying how it was found: "all" when
+    the record contains every word of the query, "any" when it only
+    shares one. The difference matters enormously to a reader. A search
+    for "viral cure for bacteria typhoid" returns seven plants on the
+    seed data, none of which has anything to do with typhoid -- they
+    matched one word. Handing those back unlabelled would be the node
+    implying a treatment it knows nothing about, which is the one thing
+    this project must never do. Callers are expected to show the
+    distinction; the web UI does.
+
     Args:
         con: an open connection.
         query: free text. Punctuation and FTS5 operators are stripped.
@@ -425,8 +435,9 @@ def search(con, query: str, kind: str | None = None, limit: int = 20) -> list[di
         limit: most rows to return.
 
     Returns:
-        Matching entities, best first. An empty list when nothing matched
-        or the query held no searchable words -- never an exception.
+        Matching entities, best first, each tagged with `match`. An empty
+        list when nothing matched or the query held no searchable words
+        -- never an exception.
 
     """
     terms = fts_terms(query)
@@ -447,8 +458,12 @@ def search(con, query: str, kind: str | None = None, limit: int = 20) -> list[di
         return [_entity(r) for r in con.execute(sql, args)]
 
     hits = run(" AND ".join(terms))
+    for h in hits:
+        h["match"] = "all"
     if not hits and len(terms) > 1:
         hits = run(" OR ".join(terms))
+        for h in hits:
+            h["match"] = "any"
     return hits
 
 
