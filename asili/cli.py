@@ -8,18 +8,78 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import sqlite3
 import sys
+import traceback
 from pathlib import Path
 
 from . import evidence, seed, services, store
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run one command, and let nothing escape as a traceback.
+
+    This is the guard the docstring of _main promises. Every path out of
+    the program passes through here, so a new subcommand is covered the
+    day it is written and nobody has to remember to wrap it.
+
+    Three endings are told apart, because they mean different things to
+    the person at the terminal:
+
+    * **Ctrl-C** -- they meant to stop it. Say so on one line and exit
+      130, the shell convention, so a script around this can tell an
+      interrupt from a failure.
+    * **A known problem** -- a missing file, a bad value, no disk space,
+      a database another process is holding. Print the sentence and exit
+      1. These are conditions, not defects, and a traceback would tell a
+      botanist nothing they can act on.
+    * **Anything else** -- a real bug. Print it, say it is a bug, and
+      point at the issue tracker. The full traceback is still available
+      with ASILI_TRACEBACK=1, which is how a contributor gets what they
+      need without showing it to everyone else.
+
+    Args:
+        argv: arguments, or None to read sys.argv.
+
+    Returns:
+        A process exit code: 0 success, 1 handled failure, 130 interrupt.
+
+    """
+    try:
+        return _main(argv)
+    except KeyboardInterrupt:
+        print("\nstopped.", file=sys.stderr)
+        return 130
+    except BrokenPipeError:
+        # `asili search x | head` closes the pipe under us. That is the
+        # pipe working, not an error; stay quiet, as every unix tool does.
+        return 0
+    except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        if os.environ.get("ASILI_TRACEBACK"):
+            traceback.print_exc()
+        return 1
+    except Exception as exc:  # noqa: BLE001 -- the outermost boundary
+        print(f"error: {type(exc).__name__}: {exc}", file=sys.stderr)
+        print(
+            "\nThis one looks like a bug in asili rather than something you "
+            "did.\nPlease report it, with the command you ran:\n"
+            "  https://github.com/minjaezekiel/asili_biogen/issues\n"
+            "For the full traceback: ASILI_TRACEBACK=1 asili ...",
+            file=sys.stderr,
+        )
+        if os.environ.get("ASILI_TRACEBACK"):
+            traceback.print_exc()
+        return 1
+
+
+def _main(argv: list[str] | None = None) -> int:
     """Parse arguments and run one command.
 
     Returns a process exit code: 0 for success, 1 for a handled failure.
     Handled failures print a sentence, never a traceback -- most users of
-    this tool are not programmers.
+    this tool are not programmers. main() above is what keeps that promise.
     """
     ap = argparse.ArgumentParser(
         prog="asili",

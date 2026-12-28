@@ -13,6 +13,7 @@ a few screens, revisit SvelteKit then -- with a real reason, not a guess.
 from __future__ import annotations
 
 import json
+import sys
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlparse
@@ -229,6 +230,41 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         """Serve the page, the tool catalogue, or a printable report."""
+        self._guarded(self._get)
+
+    def do_POST(self):
+        """Run one tool and return its result as JSON."""
+        self._guarded(self._post)
+
+    def _guarded(self, handler):
+        """Run one request handler so that no failure kills the server.
+
+        http.server runs each request on its own thread, and an exception
+        escaping a handler prints a traceback to the terminal and drops
+        the connection with no response. The browser shows that as the
+        page hanging or reloading, which is exactly how a crash here was
+        first reported: a search for "viral cure for bacteria typhoid"
+        made FTS5 raise, and the UI appeared to restart itself.
+
+        So every request ends in a response. A broken pipe is the browser
+        navigating away mid-response and is not worth a word. Everything
+        else becomes a 500 with the exception type, which is enough for a
+        bug report, and is also printed to the terminal, where the person
+        running the node can see it.
+        """
+        try:
+            handler()
+        except (BrokenPipeError, ConnectionResetError):
+            return  # the browser left; there is nobody to answer
+        except Exception as exc:  # noqa: BLE001 -- the request boundary
+            print(f"asili: {self.command} {self.path}: {exc!r}", file=sys.stderr)
+            try:
+                self._send(f"{type(exc).__name__}: {exc}".encode(), "text/plain", 500)
+            except OSError:
+                pass  # the socket went too; nothing left to do
+
+    def _get(self):
+        """Route one GET."""
         path = urlparse(self.path).path
         if path == "/":
             return self._send(PAGE.encode(), "text/html; charset=utf-8")
@@ -274,7 +310,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(html.encode(), "text/html; charset=utf-8")
         self._send(b"not found", "text/plain", 404)
 
-    def do_POST(self):
+    def _post(self):
         """Run one tool and return its result as JSON.
 
         Errors become a 400 carrying the message, never a stack trace: the
@@ -283,8 +319,10 @@ class Handler(BaseHTTPRequestHandler):
         """
         if urlparse(self.path).path != "/api/call":
             return self._send(b"not found", "text/plain", 404)
-        n = int(self.headers.get("Content-Length") or 0)
         try:
+            # Inside the try: a malformed Content-Length is a bad request,
+            # not a server fault, and int() on one raises.
+            n = int(self.headers.get("Content-Length") or 0)
             req = json.loads(self.rfile.read(n) or b"{}")
             result = services.call(
                 self._con(), req.get("tool", ""), req.get("args") or {}

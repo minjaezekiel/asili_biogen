@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -378,19 +379,77 @@ def blob_path(con, sha256: str) -> Path | None:
 # --- reading -----------------------------------------------------------------
 
 
+def fts_terms(text: str) -> list[str]:
+    """Split user text into FTS5-safe quoted prefix terms.
+
+    SQLite's FTS5 has its own query language, and almost every punctuation
+    mark means something in it. Passing a person's typing straight to
+    MATCH is therefore a crash waiting to happen, and it was: an
+    apostrophe, a hyphen, a plus sign, a stray bracket or an unclosed
+    quote each raised OperationalError. Six of twelve ordinary-looking
+    searches died that way, the request failed, and the page went blank --
+    which reads to a user as the browser having fallen over.
+
+    Each word becomes a quoted phrase with a prefix star, so `"typhoi"*`
+    matches "typhoid". Quoting is what makes the term inert: inside
+    double quotes FTS5 treats operators as ordinary characters.
+
+    Args:
+        text: whatever the person typed.
+
+    Returns:
+        Quoted terms, or an empty list when the text held no words at all.
+
+    """
+    # Letters and digits only. Dropping punctuation rather than escaping
+    # it is the right trade here: nobody searching this node needs to
+    # match a literal plus sign, and every character kept is another way
+    # to break the query.
+    words = re.findall(r"\w+", text, re.UNICODE)
+    return ['"' + w.replace('"', '""') + '"*' for w in words]
+
+
 def search(con, query: str, kind: str | None = None, limit: int = 20) -> list[dict]:
-    """Full-text search over entities."""
-    sql = (
-        "SELECT e.id, e.kind, e.ref, e.props FROM entity_fts f"
-        " JOIN entity e ON e.id = f.rowid WHERE entity_fts MATCH ?"
-    )
-    args: list[Any] = [query]
-    if kind:
-        sql += " AND e.kind = ?"
-        args.append(kind)
-    sql += " ORDER BY rank LIMIT ?"
-    args.append(limit)
-    return [_entity(r) for r in con.execute(sql, args)]
+    """Full-text search over entities, safe for anything a person types.
+
+    Tries all the words together first, then any of them. A question like
+    "viral cure for bacteria typhoid" has no record containing every word,
+    and returning nothing would be useless when the node holds plenty
+    about bacteria; so a precise match is preferred when one exists and a
+    broad one is the fallback.
+
+    Args:
+        con: an open connection.
+        query: free text. Punctuation and FTS5 operators are stripped.
+        kind: optionally restrict to one entity kind.
+        limit: most rows to return.
+
+    Returns:
+        Matching entities, best first. An empty list when nothing matched
+        or the query held no searchable words -- never an exception.
+
+    """
+    terms = fts_terms(query)
+    if not terms:
+        return []
+
+    def run(expression: str) -> list[dict]:
+        sql = (
+            "SELECT e.id, e.kind, e.ref, e.props FROM entity_fts f"
+            " JOIN entity e ON e.id = f.rowid WHERE entity_fts MATCH ?"
+        )
+        args: list[Any] = [expression]
+        if kind:
+            sql += " AND e.kind = ?"
+            args.append(kind)
+        sql += " ORDER BY rank LIMIT ?"
+        args.append(limit)
+        return [_entity(r) for r in con.execute(sql, args)]
+
+    hits = run(" AND ".join(terms))
+    if not hits and len(terms) > 1:
+        hits = run(" OR ".join(terms))
+    return hits
 
 
 def entities(con, kind: str, limit: int = 1000) -> list[dict]:

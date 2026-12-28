@@ -98,10 +98,22 @@ def get_plant(con, species: str) -> dict | None:
     """
     e = store.get_entity(con, "plant", species)
     if not e:
-        matches = store.search(con, species, kind="plant", limit=1)
-        if not matches:
+        # The search box is deliberately forgiving -- it falls back to
+        # matching any word so a half-remembered query still shows
+        # something. Here that is wrong: "no such plant" would match
+        # every plant through the word "plant", and this function would
+        # confidently return the first one. So the hit has to be about
+        # the name that was asked for, not merely to contain one of its
+        # words. "Moringa" still finds Moringa oleifera; a phrase that
+        # happens to share a word with the database does not.
+        wanted = species.strip().lower()
+        for m in store.search(con, species, kind="plant", limit=5):
+            found = m["ref"].lower()
+            if wanted in found or found in wanted:
+                e = store.get_entity(con, "plant", m["ref"])
+                break
+        if not e:
             return None
-        e = store.get_entity(con, "plant", matches[0]["ref"])
     uses = [
         dict(r)
         for r in con.execute(
@@ -1528,13 +1540,88 @@ _JSON_TYPES = {
 def call(con, name: str, args: dict | None = None):
     """The single dispatch point. Every face -- web, MCP, agent -- goes here.
 
-    Raises ValueError for an unknown tool, naming what does exist so a model
-    can correct itself rather than guess again.
+    Nothing a tool does escapes as a traceback. The callers are a browser,
+    a language model and a scientist at a terminal, and none of the three
+    is helped by a stack trace: a model cannot act on one, and a user reads
+    it as the software having broken. Every failure therefore comes back as
+    a sentence saying what went wrong and what to do instead.
+
+    Two kinds of problem are separated, because they need different
+    answers:
+
+    * **The call itself is wrong** -- unknown tool, unknown argument,
+      missing argument. These raise ValueError naming what *is* accepted,
+      so a model can correct itself on the next turn instead of guessing.
+      Every face catches it and shows the sentence.
+    * **The tool ran and failed** -- a network timeout, an unreadable
+      file, a bug. These return a dict with `error`, which is the
+      degrade-never-fail rule in docs/00-principles.md: a node that cannot
+      do one thing stays useful for everything else.
+
+    Args:
+        con: an open connection.
+        name: the tool to run.
+        args: its arguments.
+
+    Returns:
+        Whatever the tool returns, or a dict with `error` and `tool` when
+        the tool itself failed.
+
     """
+    import inspect
+
     if name not in CATALOGUE:
         raise ValueError(f"unknown tool {name!r}; have: {', '.join(sorted(CATALOGUE))}")
     fn, _policy, _desc = CATALOGUE[name]
-    return fn(con, **(args or {}))
+    args = args or {}
+
+    # Check the arguments before calling, so a model gets "that argument
+    # does not exist, here are the ones that do" rather than a TypeError
+    # it cannot parse. Models misname arguments constantly; this turns a
+    # dead end into a correctable mistake.
+    accepted = [p for p in inspect.signature(fn).parameters if p != "con"]
+    unknown = [k for k in args if k not in accepted]
+    if unknown:
+        raise ValueError(
+            f"{name} has no argument {', '.join(repr(u) for u in unknown)}; "
+            f"it accepts: {', '.join(accepted) or 'none'}"
+        )
+
+    try:
+        return fn(con, **args)
+    except TypeError as exc:
+        # Almost always a missing required argument. Distinguish it from a
+        # TypeError raised inside the tool, which is a real bug.
+        if "required" in str(exc) or "argument" in str(exc):
+            raise ValueError(
+                f"{name}: {exc}. It accepts: {', '.join(accepted)}"
+            ) from exc
+        return _tool_failed(name, exc)
+    except (ValueError, KeyError) as exc:
+        # A tool raising ValueError is reporting bad data, not a bad call.
+        return _tool_failed(name, exc)
+    except Exception as exc:  # noqa: BLE001 -- the boundary; nothing escapes
+        return _tool_failed(name, exc)
+
+
+def _tool_failed(name: str, exc: Exception) -> dict:
+    """Turn an exception from a tool into a result a caller can act on.
+
+    Keeps the exception type, because "TimeoutError" tells a reader to try
+    again and "FileNotFoundError" tells them to check a path, while a bare
+    message tells them nothing. Does not keep the traceback: it would be
+    the longest thing in a model's context window and the least useful.
+    """
+    return {
+        "error": f"{type(exc).__name__}: {exc}",
+        "tool": name,
+        "ran": False,
+        "hint": (
+            "The node is still working; only this tool failed. If this "
+            "looks like a bug rather than bad input, it is worth an issue "
+            "at https://github.com/minjaezekiel/asili_biogen/issues"
+        ),
+    }
 
 
 def tool_schemas() -> list[dict]:

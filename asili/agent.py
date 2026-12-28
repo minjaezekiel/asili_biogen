@@ -145,10 +145,31 @@ def ask(
             fn = c.get("function", {})
             name, args = fn.get("name", ""), fn.get("arguments") or {}
             if isinstance(args, str):
-                args = json.loads(args or "{}")
+                # Small local models emit malformed JSON often enough that
+                # this cannot raise: one bad brace would end a run that may
+                # already be several minutes and several tool calls deep.
+                # Hand the parse error back as the tool result instead, and
+                # the model usually repairs it on the next round.
+                try:
+                    args = json.loads(args or "{}")
+                except json.JSONDecodeError as exc:
+                    trace.append(
+                        {"tool": name, "args": args, "result": {"error": str(exc)}}
+                    )
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "name": name,
+                            "content": f"Your arguments were not valid JSON ({exc}). "
+                            "Send them again as a JSON object.",
+                        }
+                    )
+                    continue
+            if not isinstance(args, dict):
+                args = {}
             try:
                 result = services.call(con, name, args)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 -- a bad call must not end the run
                 result = {"error": str(exc)}
             if verbose:
                 print(

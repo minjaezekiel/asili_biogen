@@ -1077,6 +1077,107 @@ def test_selectivity_index_calls_a_poison_a_poison():
     assert not bench.selectivity_index(0, 5.0)["ok"]
 
 
+def test_a_wrong_argument_name_is_correctable(con):
+    """A model that misnames an argument must be told the real names.
+
+    Models get argument names wrong constantly. A raw TypeError gives them
+    nothing to act on; naming what the tool accepts lets them fix it on the
+    next turn without a human in the loop.
+    """
+    try:
+        services.call(con, "find", {"quer": "moringa"})
+    except ValueError as exc:
+        assert "quer" in str(exc) and "query" in str(exc)
+    else:
+        raise AssertionError("a misnamed argument was accepted")
+
+
+def test_a_missing_argument_names_what_is_needed(con):
+    """Same for a required argument left out."""
+    try:
+        services.call(con, "get_plant", {})
+    except ValueError as exc:
+        assert "species" in str(exc)
+    else:
+        raise AssertionError("a missing argument was accepted")
+
+
+def test_a_tool_that_fails_does_not_take_the_node_with_it(con):
+    """A failing tool returns an error dict; the node stays usable.
+
+    This is degrade-never-fail at the dispatch layer. A tool that raises
+    must not become a traceback in a browser or a dead MCP session.
+    """
+    broken = lambda con: 1 / 0  # noqa: E731
+    broken.__doc__ = "Always fails."
+    services.CATALOGUE["_broken"] = (broken, "discover", "always fails")
+    try:
+        out = services.call(con, "_broken")
+        assert out["ran"] is False
+        assert "ZeroDivisionError" in out["error"]
+        assert out["tool"] == "_broken"
+        # and the node still works afterwards
+        assert services.call(con, "node_stats")["entities"] >= 0
+    finally:
+        del services.CATALOGUE["_broken"]
+
+
+def test_the_cli_never_shows_a_traceback():
+    """Its docstring promises a sentence, not a stack trace. Hold it to that."""
+    import io
+    from contextlib import redirect_stderr
+
+    from asili import cli
+
+    err = io.StringIO()
+    with redirect_stderr(err):
+        code = cli.main(["--db", "/dev/null/nope.db", "init"])
+    assert code == 1
+    text = err.getvalue()
+    assert text.startswith("error:")
+    assert "Traceback" not in text
+
+
+def test_a_search_phrase_cannot_conjure_a_plant(con):
+    """The forgiving search must not make get_plant invent a match.
+
+    Search falls back to matching any single word, so "no such plant"
+    would otherwise match every plant through the word "plant" and
+    get_plant would return the first one as though it were asked for.
+    """
+    seed.ingest(con)
+    assert services.get_plant(con, "no such plant") is None
+    assert services.get_plant(con, "plant") is None
+    # but a partial genus still resolves, which is the point of the fallback
+    assert services.get_plant(con, "Moringa")["species"].startswith("Moringa")
+
+
+def test_the_web_server_answers_even_when_a_handler_breaks():
+    """An exception in a request must become a 500, not a dropped connection.
+
+    A dropped connection is what the browser showed as the page restarting
+    itself when FTS5 raised on an ordinary search.
+    """
+    from asili import web
+
+    sent = {}
+
+    class Fake:
+        _send = lambda self, body, ctype, code=200: sent.update(  # noqa: E731
+            body=body, code=code
+        )
+        _guarded = web.Handler._guarded
+        command, path = "GET", "/boom"
+
+    Fake()._guarded(lambda: 1 / 0)
+    assert sent["code"] == 500
+    assert b"ZeroDivisionError" in sent["body"]
+
+    sent.clear()
+    Fake()._guarded(lambda: (_ for _ in ()).throw(BrokenPipeError()))
+    assert not sent  # the browser left; no response attempted
+
+
 def test_writes_survive_closing_the_connection():
     """Regression: an ingested bench result was gone on the next open.
 

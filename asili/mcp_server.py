@@ -53,19 +53,25 @@ def run(db=None) -> None:
         Errors are returned to the model as text rather than raised, so it can
         read the message and correct its call.
         """
-        con = store.connect(db)  # per call: stdio server is async
-        store.init(con)
+        # Everything is inside the guard, opening the database included:
+        # a locked or unreadable node must come back to the model as a
+        # sentence, not as a transport-level error that ends the session.
+        con = None
         try:
+            con = store.connect(db)  # per call: stdio server is async
+            store.init(con)
             result = services.call(con, name, arguments or {})
-        except Exception as exc:
-            return [types.TextContent(type="text", text=f"error: {exc}")]
+            text = json.dumps(result, indent=2, default=str)
+        except Exception as exc:  # noqa: BLE001 -- the protocol boundary
+            return [
+                types.TextContent(
+                    type="text", text=f"error: {type(exc).__name__}: {exc}"
+                )
+            ]
         finally:
-            con.close()
-        return [
-            types.TextContent(
-                type="text", text=json.dumps(result, indent=2, default=str)
-            )
-        ]
+            if con is not None:
+                con.close()
+        return [types.TextContent(type="text", text=text)]
 
     async def main():
         """Wire the server to stdio and run it."""
