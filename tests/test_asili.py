@@ -1132,7 +1132,11 @@ def test_the_cli_never_shows_a_traceback():
 
     err = io.StringIO()
     with redirect_stderr(err):
-        code = cli.main(["--db", "/dev/null/nope.db", "init"])
+        # A NUL byte is rejected by the OS on every platform. "/dev/null/x"
+        # is not: on Windows there is no /dev/null, so that path is just a
+        # directory nobody has created yet, init succeeds, and this test
+        # passed everywhere except where it mattered.
+        code = cli.main(["--db", "bad\x00path.db", "init"])
     assert code == 1
     text = err.getvalue()
     assert text.startswith("error:")
