@@ -3,6 +3,10 @@
 Apache-2.0 licensed. No copyright assignment, no CLA. Sign off your commits
 (`git commit -s`) to certify the [DCO](https://developercertificate.org/).
 
+By taking part you agree to the [Code of Conduct](CODE_OF_CONDUCT.md). It is
+short, and it exists because this project needs botanists, pharmacists and
+community representatives as much as it needs programmers.
+
 Contributing under Apache-2.0 means you grant a patent licence covering your
 contribution, alongside the copyright licence. That is the point of the
 licence and the reason it was chosen over MIT: it protects everyone
@@ -11,15 +15,40 @@ downstream, including you.
 ## Run it
 
 ```bash
-git clone <repo> && cd asili_biogen
+git clone https://github.com/minjaezekiel/asili_biogen && cd asili_biogen
 pip install -e .
 python tests/test_asili.py            # must pass before you open a PR
 ruff check asili/ tests/ && ruff format asili/ tests/
 ```
 
+That suite is offline, needs nothing but PyYAML, and finishes in under a
+second. There is no excuse for opening a PR without having run it.
+
+```bash
+pip install -e ".[dock]"
+python tests/known_answers.py         # live: RCSB + a container runtime
+```
+
+The known-answer suite is separate because it is slow and needs the network
+and Docker. It **skips rather than fails** when there is no container
+runtime, so you can run it on a locked-down machine and still learn
+something. CI runs it on every pull request, so you do not have to — but if
+you touch `dock.py`, `runner.py` or `sources/`, run it yourself first.
+
 No pytest, no tox, no fixtures. When the tests outgrow asserts in `__main__`,
 we will add a framework — not before. Formatting is `ruff format`, so there is
 nothing to discuss in review about style.
+
+### What CI will check
+
+Pull requests are gated on: the unit suite across **Ubuntu, macOS and
+Windows** on Python 3.10 and 3.13; a CLI smoke test run from *outside* the
+source tree against the installed wheel, which is what catches a data file
+missing from the package; `ruff check` and `ruff format --check`; the
+optional extras installing and working; and the live known-answer tests.
+If you cannot reproduce a CI failure locally, say so in the PR rather than
+pushing blind retries — a failure only CI sees is usually a packaging bug
+and is worth understanding.
 
 ## What a test is for here
 

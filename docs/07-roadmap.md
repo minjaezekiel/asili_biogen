@@ -68,7 +68,7 @@ and open source is the only way to reach a hundred labs.
 
 Cheap, and the difference between a repo people use and one they bookmark:
 
-`LICENSE` (Apache-2.0) · `NOTICE` · `NOTICE` · `CONTRIBUTING.md` · `CODE_OF_CONDUCT.md` ·
+`LICENSE` (Apache-2.0) · `NOTICE` · `CONTRIBUTING.md` · `CODE_OF_CONDUCT.md` ·
 DCO sign-off rather than a CLA (lower friction, no copyright assignment) ·
 a `good-first-issue` label with five real ones · CI that runs the known-answer
 tests on every PR · and a `CITATION.cff`, because your users are academics and

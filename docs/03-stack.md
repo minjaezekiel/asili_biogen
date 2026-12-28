@@ -271,6 +271,6 @@ asili_biogen/           # the repo
 └── compose.yaml
 ```
 
-`asili/services/` is the project. The three adapters are interchangeable skins over
+`asili/services.py` is the project. The three adapters are interchangeable skins over
 it. If `api/`, `mcp/` or `cli.py` grows past a few hundred lines, logic has
 leaked upward — push it back down.

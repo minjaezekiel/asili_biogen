@@ -1,0 +1,222 @@
+"""Known-answer tests: the ones that need the network and a container runtime.
+
+Separate from `test_asili.py` on purpose. That suite is pure, offline and
+runs in under a second, so it can gate every commit. This one fetches real
+structures from RCSB and runs real docking in a real container, which takes
+minutes and needs Docker. Mixing the two would make the fast suite slow and
+flaky, and a slow suite is a suite people stop running.
+
+These exist because of a line in docs/07-roadmap.md: a partner lab might
+take your word for it, a stranger on the internet will not. A screening tool
+with no published known-answer numbers gets starred and never used.
+
+What makes an answer "known" here is weaker than it sounds, and the
+assertions are deliberately loose because of it. A docking score is evidence
+tier C -- see docs/01-scope.md. We are not asserting that Vina predicts
+affinity; we are asserting that the pipeline is wired correctly end to end:
+the right structure arrives, the box lands on the real pocket rather than a
+sulfate ion, the ligand is prepared, the container runs, and the numbers
+that come back are in the range a working docking run produces. A pipeline
+that silently docks into empty solvent returns plausible-looking numbers
+too, which is why the box assertions matter more than the affinities.
+
+Run it directly:
+
+    python3 tests/known_answers.py
+
+Skips rather than fails when Docker is absent, so a contributor without a
+container runtime still gets a useful result from the rest of the suite.
+"""
+
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from asili import dock, runner, store  # noqa: E402
+from asili.sources import structures  # noqa: E402
+
+#: 4R9S is InhA from Mycobacterium tuberculosis, the enoyl-ACP reductase that
+#: isoniazid hits. It is used here because it ships a bound NAD cofactor,
+#: which gives binding_site() something real to centre on -- a structure with
+#: no ligand would exercise the blind-box path instead.
+INHA = "4R9S"
+
+#: Triclosan, a documented InhA inhibitor. Not a drug candidate; a molecule
+#: whose binding to this protein is in the literature, which is all a
+#: known-answer test needs.
+TRICLOSAN = "Oc1cc(Cl)ccc1Oc1ccc(Cl)cc1Cl"
+
+#: The range a correctly wired Vina run returns for this pair. Wide on
+#: purpose: scoring functions differ between versions and the point is to
+#: catch a broken pipeline, not to pin a number. Anything weaker than -4
+#: suggests the box missed the pocket; anything stronger than -12 suggests
+#: the receptor still has its ligand in it and the two are overlapping.
+AFFINITY_RANGE = (-12.0, -4.0)
+
+_failures: list[str] = []
+_skipped: list[str] = []
+
+
+def check(name, fn):
+    """Run one known-answer test and record what happened.
+
+    Collects failures instead of raising, so one broken case still lets the
+    others report. A single assertion error would hide the rest.
+    """
+    print(f"-- {name}")
+    started = time.monotonic()
+    try:
+        note = fn()
+    except SkipTest as exc:
+        _skipped.append(f"{name}: {exc}")
+        print(f"   skip  {exc}\n")
+        return
+    except Exception as exc:  # noqa: BLE001 -- a harness reports, it does not crash
+        _failures.append(f"{name}: {type(exc).__name__}: {exc}")
+        print(f"   FAIL  {type(exc).__name__}: {exc}\n")
+        return
+    print(f"   ok    {note}  [{time.monotonic() - started:.0f}s]\n")
+
+
+class SkipTest(Exception):
+    """Raised when a prerequisite is missing, which is not a failure."""
+
+
+def _require_containers():
+    """Skip rather than fail when there is nothing to run containers with."""
+    cap = runner.capability()
+    if not cap.get("can_run_containers"):
+        raise SkipTest(
+            "no container runtime; install Docker, Podman or Apptainer, "
+            "and if Docker is installed check that its daemon is running"
+        )
+    return cap["container_runtime"]
+
+
+def known_structure_fetches_and_caches():
+    """RCSB returns InhA, and the second call does not hit the network."""
+    with tempfile.TemporaryDirectory() as tmp:
+        db = Path(tmp) / "node.db"
+        con = store.connect(db)
+        store.init(con)
+
+        first = structures.fetch(con, INHA, db_path=db)
+        assert "error" not in first, first
+        assert first["source"] == "RCSB PDB", first["source"]
+        assert not first.get("cached"), "a first fetch cannot be a cache hit"
+
+        second = structures.fetch(con, INHA, db_path=db)
+        assert second["cached"], "second fetch should come from the node"
+        assert second["sha256"] == first["sha256"], "same input, same hash"
+
+        text = store.get_blob(con, first["sha256"]).decode()
+        assert "InhA" in text or "ENOYL" in text.upper(), "that is not InhA"
+        return f"{first['sha256'][:12]} cached on second call"
+
+
+def box_lands_on_the_cofactor_not_a_salt():
+    """The box must centre on NAD, not on the first HETATM it trips over.
+
+    This is the assertion that catches the quiet catastrophe. Docking into a
+    box centred on a sulfate ion runs fine, finishes fast, and returns
+    numbers that look exactly like a real result.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        db = Path(tmp) / "node.db"
+        con = store.connect(db)
+        store.init(con)
+        info = structures.fetch(con, INHA, db_path=db)
+        text = store.get_blob(con, info["sha256"]).decode()
+
+        box = dock.binding_site(text)
+        assert box["mode"] == "ligand", f"should have found a ligand: {box}"
+        assert box["centred_on"]["resname"] == "NAD", box["centred_on"]
+        assert box["centred_on"]["atoms"] > 30, "NAD has 44 atoms; that is too few"
+        return f"centred on {box['centred_on']['resname']} at {box['center']}"
+
+
+def receptor_is_stripped_before_docking():
+    """Leaving the cofactor in means the ligand has nowhere to go."""
+    with tempfile.TemporaryDirectory() as tmp:
+        db = Path(tmp) / "node.db"
+        con = store.connect(db)
+        store.init(con)
+        info = structures.fetch(con, INHA, db_path=db)
+        text = store.get_blob(con, info["sha256"]).decode()
+
+        stripped = dock.strip_to_protein(text)
+        assert "HETATM" not in stripped, "HETATM survived the strip"
+        before, after = text.count("\n"), stripped.count("\n")
+        assert after < before, "stripping removed nothing"
+        return f"{before} -> {after} lines"
+
+
+def triclosan_docks_into_inha():
+    """The whole pipeline, in one call, against real containers.
+
+    Fetch, strip, prepare the ligand, convert the receptor, dock, parse.
+    Any broken link in that chain shows up here and nowhere else.
+    """
+    rt = _require_containers()
+    with tempfile.TemporaryDirectory() as tmp:
+        db = Path(tmp) / "node.db"
+        con = store.connect(db)
+        store.init(con)
+        info = structures.fetch(con, INHA, db_path=db)
+        text = store.get_blob(con, info["sha256"]).decode()
+
+        result = dock.dock(text, TRICLOSAN)
+        if not result.get("ran"):
+            raise SkipTest(result.get("reason", "docking did not run"))
+        assert result.get("ok"), result.get("reason")
+
+        poses = result["poses"]
+        assert poses, "docking reported success and returned no poses"
+        assert len(poses) >= 3, f"expected several poses, got {len(poses)}"
+
+        best = result["best_affinity_kcal_mol"]
+        low, high = AFFINITY_RANGE
+        assert low <= best <= high, (
+            f"{best} kcal/mol is outside {AFFINITY_RANGE}. Either the box "
+            f"missed the pocket or the receptor was not stripped."
+        )
+
+        # Poses must come back ranked. An unsorted list means the log parser
+        # is reading the table wrong, which would silently corrupt every
+        # ranking the platform produces.
+        order = [p["affinity_kcal_mol"] for p in poses]
+        assert order == sorted(order), f"poses are not ranked best-first: {order}"
+        assert poses[0]["rmsd_lb"] == 0.0, "mode 1 is the reference; its RMSD is 0"
+
+        # The claim must arrive labelled. A docking score that escapes
+        # without its tier is the failure docs/01-scope.md exists to prevent.
+        assert result["evidence"] == "C", result.get("evidence")
+        assert "NOT AN AFFINITY" in result["ceiling"].upper(), "ceiling text lost"
+
+        return f"{best} kcal/mol, {len(poses)} poses, via {rt}"
+
+
+def main():
+    """Run every known-answer test and exit non-zero if any failed."""
+    print("Known-answer tests -- network and containers required\n")
+    check("structure fetch and cache", known_structure_fetches_and_caches)
+    check("binding site is the cofactor", box_lands_on_the_cofactor_not_a_salt)
+    check("receptor stripping", receptor_is_stripped_before_docking)
+    check("triclosan docks into InhA", triclosan_docks_into_inha)
+
+    for line in _skipped:
+        print(f"skipped: {line}")
+    for line in _failures:
+        print(f"FAILED:  {line}")
+    print(
+        f"\n{4 - len(_failures) - len(_skipped)} passed, "
+        f"{len(_skipped)} skipped, {len(_failures)} failed"
+    )
+    return 1 if _failures else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

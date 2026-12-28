@@ -7,7 +7,7 @@ cycle. The human moves from *doing* each cycle to *setting the objective and
 judging the output*.
 
 The architectural cost of this is near zero, because of the one rule in
-[02-architecture.md](02-architecture.md): the MCP server is a ~150-line adapter
+[02-architecture.md](02-architecture.md): the MCP server is a 75-line adapter
 over the same service functions the UI calls. An agent is just another client.
 
 ## The tool surface
@@ -88,7 +88,7 @@ with a real scientist.
 
 ## What exists today
 
-Eleven tools, generated from one catalogue in `asili/services.py`. Adding a
+Seventeen tools, generated from one catalogue in `asili/services.py`. Adding a
 function there exposes it over MCP, the web API and the local-model agent at
 once — the schemas come from the signature, so the faces cannot drift apart.
 
@@ -195,7 +195,7 @@ molecules and a confident report, and all of it will be worthless. Bound it:
 | **Dual-use screening** | Hard-blocked at the service layer, below MCP, so no prompt can route around it. See [08-governance.md](08-governance.md). |
 
 The last point is a structural one worth stating plainly: **safety checks live
-in `asili/services/`, not in `mcp/`.** Anything enforced in the adapter layer can be
+in `asili/services.py`, not in `mcp/`.** Anything enforced in the adapter layer can be
 bypassed by calling the layer below. Anything enforced in the service layer
 applies to the UI, the CLI, the API and every agent equally.
 

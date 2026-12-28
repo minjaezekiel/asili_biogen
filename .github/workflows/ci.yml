@@ -1,0 +1,132 @@
+# CI exists here for one reason named in docs/07-roadmap.md: a stranger on
+# the internet will not take your word for it. Every claim the README makes
+# -- installs anywhere, runs with no dependencies, docking works -- is
+# checked here on a machine nobody involved in the project controls.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Weekly, because most of what breaks this project breaks without a commit:
+  # an upstream wheel drops a Python version, RCSB changes a URL, a container
+  # image moves. Finding that on a Monday beats finding it in a researcher's
+  # first five minutes.
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The headline claim is that this installs and runs anywhere. That claim
+  # was only ever tested on one laptop before this matrix existed.
+  test:
+    name: ${{ matrix.os }} / py${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        # Oldest and newest supported. The versions in between fail in the
+        # same ways as their neighbours and cost minutes to prove it.
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      # Deliberately no extras. The node must be useful with one dependency,
+      # and a test run that quietly installs RDKit would never catch the day
+      # that stops being true.
+      - name: Install with no optional extras
+        run: python -m pip install --upgrade pip && python -m pip install .
+
+      - name: Unit tests
+        run: python tests/test_asili.py
+
+      # Running the CLI as an installed console script, not as a module in
+      # the source tree, is what catches a packaging mistake: a data file
+      # left out of the wheel, or an entry point that does not resolve.
+      - name: CLI smoke test on the installed package
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$(mktemp -d)"            # outside the repo: no accidental imports
+          asili init
+          asili load
+          asili stats
+          asili evidence
+          asili sustainability
+          asili show "Prunus africana"
+          asili search malaria
+
+      # Degrade-never-fail is a principle in docs/00-principles.md, not a
+      # hope. Without RDKit the chemistry tools must return an install hint
+      # and the node must keep working.
+      - name: Missing optional dependencies degrade instead of raising
+        run: |
+          python -c "
+          from asili import chem
+          r = chem.descriptors('CCO')
+          assert r.get('available') is False, r
+          assert 'install' in str(r).lower(), r
+          print('ok: chemistry absent, hint given, nothing raised')
+          "
+
+  lint:
+    name: lint and format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install ruff
+      - run: ruff check asili/ tests/
+      - run: ruff format --check asili/ tests/
+
+  extras:
+    name: optional extras install and work
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"   # widest wheel coverage for RDKit and Meeko
+      - run: python -m pip install --upgrade pip && python -m pip install ".[all]"
+      - name: Chemistry is real once RDKit is present
+        run: |
+          python -c "
+          from asili import chem
+          d = chem.descriptors('CC(=O)Oc1ccccc1C(=O)O')   # aspirin
+          assert d.get('available') is not False, d
+          assert 170 < d['mw'] < 190, d
+          print('ok: aspirin MW', d['mw'])
+          assert chem.pains('Oc1ccccc1O')['flagged'], 'catechol should be a PAINS hit'
+          print('ok: PAINS filter live')
+          "
+
+  # The slow one. Real network, real containers, real docking. Separated so
+  # a flaky registry or a slow RCSB never blocks a one-line documentation
+  # fix, and run on a schedule because those are exactly the things that
+  # break silently between commits.
+  known-answers:
+    name: known-answer tests (network + containers)
+    runs-on: ubuntu-latest   # Docker is preinstalled here; macOS runners have none
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip && python -m pip install ".[dock]"
+      - name: Report what the runner can actually do
+        run: python -c "from asili import runner; print(runner.capability())"
+      - run: python tests/known_answers.py

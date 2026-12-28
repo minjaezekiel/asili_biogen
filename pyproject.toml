@@ -5,11 +5,11 @@ build-backend = "hatchling.build"
 [project]
 name = "asili"
 version = "0.1.0"
-description = "Open drug-discovery infrastructure for African pathogens and medicinal plants"
+description = "Open drug-discovery infrastructure: pathogen genomics, docking, and medicinal-plant chemistry"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
-keywords = ["bioinformatics", "drug-discovery", "ethnobotany", "africa", "natural-products"]
+keywords = ["bioinformatics", "drug-discovery", "ethnobotany", "natural-products", "docking", "mcp", "africa", "global-health"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Science/Research",
@@ -34,7 +34,9 @@ dock = ["rdkit>=2024.3", "meeko>=0.6", "gemmi>=0.6"]
 all = ["mcp>=1.2", "rdkit>=2024.3", "meeko>=0.6", "gemmi>=0.6"]
 
 [project.urls]
-Homepage = "https://github.com/asili-biogen/asili"
+Homepage = "https://github.com/minjaezekiel/asili_biogen"
+Repository = "https://github.com/minjaezekiel/asili_biogen"
+Issues = "https://github.com/minjaezekiel/asili_biogen/issues"
 
 [project.scripts]
 asili = "asili.cli:main"

@@ -43,7 +43,7 @@ And at the service layer:
 
 - `consent_status = 'unknown'` → the record can be **stored and displayed but
   never used in a commercial-intent workflow or a patent-support export**. The
-  gate is in `asili/services/`, so no interface can route around it.
+  gate is in `asili/services.py`, so no interface can route around it.
 - Any export marked for commercial use fails loudly if any input record lacks
   an `abs_agreement`.
 

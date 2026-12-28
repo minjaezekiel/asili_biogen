@@ -20,6 +20,10 @@ widest, and the first dataset shipped is African flora. **That is a starting
 point, not a boundary.** Contributions of plants, pathogens and structures from
 any part of the world are welcome and need no special case in the code.
 
+[![CI](https://github.com/minjaezekiel/asili_biogen/actions/workflows/ci.yml/badge.svg)](https://github.com/minjaezekiel/asili_biogen/actions/workflows/ci.yml)
+[![Licence](https://img.shields.io/badge/licence-Apache--2.0-blue.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/python-3.10%E2%80%933.13-blue.svg)](pyproject.toml)
+
 > **Licence:** Apache-2.0 · **Package:** `asili` · **Status:** Phase 1 in progress —
 > the store, the evidence ladder, the ethnobotany seed and the CLI run today;
 > the science engines are specified and not yet built.
@@ -80,7 +84,7 @@ leaves your machine and there is no API key. `asili models` lists what you
 have installed. `asili mcp` exposes the same tools over MCP for any AI client;
 that path needs `pip install "asili[mcp]"`.
 
-Both faces call one catalogue of eleven tools, so neither can do something the
+Both faces call one catalogue of seventeen tools, so neither can do something the
 other cannot.
 
 ### Everything else
@@ -190,6 +194,35 @@ Plants are the richest starting point, not a restriction: `add_compound`
 registers any molecule — synthetic, semi-synthetic, or an approved medicine —
 and every tool downstream treats it the same way.
 
+## What is actually verified
+
+A screening tool with no published numbers gets starred and never used, so
+here is what CI checks on a machine nobody on this project controls. Every
+line is a command you can run yourself.
+
+| Claim | How it is checked | Where |
+|---|---|---|
+| Installs and runs anywhere | Ubuntu, macOS and Windows × Python 3.10 and 3.13, installed from the wheel with **no optional extras**, then driven through the CLI from outside the source tree | `test` job |
+| Useful with one dependency | The whole unit suite runs with PyYAML and the standard library, nothing else | `test` job |
+| Missing extras degrade, never crash | Without RDKit, the chemistry tools return `available: False` and an install hint instead of raising | `test` job |
+| Chemistry is real when RDKit is there | Aspirin's molecular weight, catechol caught by the PAINS filter | `extras` job |
+| Docking works end to end | InhA (`4R9S`) fetched live from RCSB, box auto-centred on the bound **NAD** cofactor, triclosan docked in a pinned container, 9 ranked poses, best **−7.4 kcal/mol**, returned at evidence tier **C** with its ceiling text attached | `known-answers` job |
+
+```bash
+python3 tests/test_asili.py        # 41 checks, offline, under a second
+python3 tests/known_answers.py     # the live ones: network + a container runtime
+```
+
+The known-answer suite **skips rather than fails** when you have no container
+runtime, so a contributor on a locked-down laptop still gets a useful result.
+
+What this does *not* yet claim, stated plainly because the gap is the whole
+point: there are **no enrichment numbers yet** — no ROC-AUC, no EF1%. Until
+this platform has been run against a benchmark with known actives and
+decoys, it is a correctly wired pipeline, not a validated one. That work is
+Phase 3 in [07-roadmap.md](docs/07-roadmap.md), and the table above will say
+so when it is done.
+
 ## Read in this order
 
 | Doc | What it settles |
@@ -206,10 +239,15 @@ and every tool downstream treats it the same way.
 | [09-nodes.md](docs/09-nodes.md) | National nodes, offline operation, federation |
 | [10-bench-loop.md](docs/10-bench-loop.md) | Protocols, plates, QC, and the loop that makes the platform learn |
 
+Contributing: [CONTRIBUTING.md](CONTRIBUTING.md) ·
+[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+
 ## The one rule
 
-All logic lives in `asili/services/`. The web UI, the MCP server and the CLI
-are each a ~150-line adapter over it.
+All logic lives in `asili/services.py`. The web UI, the MCP server, the CLI
+and the local-model agent are each a thin adapter over it — 75 lines for the
+MCP server, 314 for the CLI, and none of them holding logic of their own. A
+test reads the source files and fails if dispatch drifts back out into a face.
 
 This is why "an AI can drive the whole platform" costs nothing extra — the
 agent gets the same functions a human gets, because there is only one set — and
