@@ -14,3 +14,6 @@ work/
 .snakemake/
 .DS_Store
 .pytest_cache/
+
+# graphify knowledge graph: a build artefact, rebuilt with `graphify update .`
+graphify-out/
