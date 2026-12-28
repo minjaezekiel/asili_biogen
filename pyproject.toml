@@ -36,3 +36,26 @@ packages = ["asili"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "data/seed" = "asili/_seed"
+
+[tool.ruff]
+line-length = 88
+target-version = "py310"
+
+[tool.ruff.lint]
+# E,F pyflakes+pycodestyle · I import order · UP pyupgrade · B bugbear
+# D docstrings: public API must be documented -- see CONTRIBUTING.md
+select = ["E", "F", "I", "UP", "B", "D"]
+ignore = [
+  "D203",   # conflicts with D211
+  "D213",   # conflicts with D212
+  "E501",   # long lines in embedded CSS/HTML and prose strings
+  # Every service takes `con` first. Documenting it in all 11 of them is the
+  # boilerplate this project exists to avoid; the module docstring says it once.
+  "D417",
+  # "A callout..." reads better than "Render a callout...". Clarity over mood.
+  "D401",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["D"]        # test names are the documentation
+"asili/web.py" = ["E501"]

@@ -1,5 +1,8 @@
-"""THE LOGIC. Every face -- CLI, web UI, MCP server, local-model agent -- calls
-these and nothing else.
+"""THE LOGIC. The one layer every face calls.
+
+The CLI, web UI, MCP server and local-model agent call these functions and
+nothing else. Each takes an open SQLite connection as its first argument,
+`con`, which is why no individual docstring repeats that.
 
 See docs/02-architecture.md. If a calculation appears in a request handler or an
 MCP tool, it belongs here instead. Governance gates live here too, below every
@@ -21,24 +24,70 @@ CATALOGUE: dict[str, tuple] = {}
 
 
 def tool(policy: str, description: str):
+    """Register a function in the tool catalogue.
+
+    Decorating a function is the ONLY step needed to expose it to the web API,
+    the MCP server and the local-model agent at once -- their schemas are
+    generated from the signature by tool_schemas(), so the three faces cannot
+    drift apart.
+
+    Args:
+        policy: one of discover, analyse, design, simulate, govern. See
+            docs/06-agent-mcp.md. design-tier tools are the gated ones.
+        description: one line, written for an AI client to read when it is
+            choosing a tool. The docstring is for developers; this is not.
+
+    Every parameter after `con` must be a plain JSON type (str, int, float,
+    bool) with a type hint, or the generated schema will be wrong.
+
+    """
+
     def deco(fn):
+        """Register fn and hand it back unchanged."""
         CATALOGUE[fn.__name__] = (fn, policy, description)
         fn.policy = policy
         fn.description = description
         return fn
+
     return deco
 
 
 # --- DISCOVER ----------------------------------------------------------------
 
+
 @tool("discover", "Search plants, compounds and other entities by name or text.")
 def find(con, query: str, kind: str | None = None, limit: int = 20) -> list[dict]:
+    """Full-text search across everything the node holds.
+
+    Args:
+        query: free text -- a species name, a common name, an ailment.
+        kind: narrow to "plant", "compound", etc. None searches all kinds.
+        limit: maximum hits.
+
+    """
     return store.search(con, query, kind=kind, limit=limit)
 
 
-@tool("discover", "Everything known about one plant: uses, compounds, harvest "
-                  "concern, toxicity, consent status and evidence tiers.")
+@tool(
+    "discover",
+    "Everything known about one plant: uses, compounds, harvest "
+    "concern, toxicity, consent status and evidence tiers.",
+)
 def get_plant(con, species: str) -> dict | None:
+    """Assemble everything known about one plant.
+
+    Falls back to a search when the exact name misses, so a user typing
+    "Moringa" still gets Moringa oleifera. Plant names are a genuine mess --
+    most species carry several synonyms -- so never require an exact match
+    from a human.
+
+    Returns:
+        A dict of the plant's properties plus its traditional uses,
+        constituents and evidence tiers, or None if nothing matches. The
+        `caveat` key is non-None whenever the record is unverified, and
+        callers must display it.
+
+    """
     e = store.get_entity(con, "plant", species)
     if not e:
         matches = store.search(con, species, kind="plant", limit=1)
@@ -46,10 +95,13 @@ def get_plant(con, species: str) -> dict | None:
             return None
         e = store.get_entity(con, "plant", matches[0]["ref"])
     uses = [
-        dict(r) for r in con.execute(
+        dict(r)
+        for r in con.execute(
             "SELECT use_text, source_kind, source_ref, community, country,"
             " consent_status, abs_agreement FROM traditional_use"
-            " WHERE plant_entity = ?", (e["id"],))
+            " WHERE plant_entity = ?",
+            (e["id"],),
+        )
     ]
     claims = store.assertions_about(con, e["id"])
     return {
@@ -58,57 +110,156 @@ def get_plant(con, species: str) -> dict | None:
         "traditional_uses": uses,
         "compounds": [c["object_ref"] for c in claims if c["predicate"] == "contains"],
         "evidence_tiers": sorted({c["evidence"] for c in claims}),
-        "caveat": None if e["props"].get("verified") else
-                  "UNVERIFIED: not checked against primary literature. Do not "
-                  "use for laboratory work or publication.",
+        "caveat": None
+        if e["props"].get("verified")
+        else "UNVERIFIED: not checked against primary literature. Do not "
+        "use for laboratory work or publication.",
     }
 
 
 @tool("discover", "The six-tier evidence ladder used on every claim.")
 def evidence_scale(con=None) -> dict:
-    return {"tiers": evidence.TIERS,
-            "note": "C is a prediction, a different kind of claim from E0-E4, "
-                    "not a lower grade on the same scale."}
+    """Return the evidence ladder, for a client that needs to render tiers.
+
+    Takes an unused `con` so that every catalogue entry has one signature
+    shape and services.call() can dispatch without special cases.
+    """
+    return {
+        "tiers": evidence.TIERS,
+        "note": "C is a prediction, a different kind of claim from E0-E4, "
+        "not a lower grade on the same scale.",
+    }
 
 
 @tool("discover", "What this node currently holds.")
 def node_stats(con) -> dict:
+    """Summarise the node's contents. See store.stats()."""
     return store.stats(con)
 
 
 # --- ANALYSE -----------------------------------------------------------------
 
-@tool("analyse", "Which plants cannot be harvested without harming the species, "
-                 "and which have a renewable part that should be used instead.")
+
+@tool(
+    "analyse",
+    "Which plants cannot be harvested without harming the species, "
+    "and which have a renewable part that should be used instead.",
+)
 def sustainability(con, species: str | None = None) -> Any:
+    """Report which plants cannot be harvested without harming the species.
+
+    Args:
+        species: one plant, or None for the whole node.
+
+    Returns:
+        For one species, its record or None. For the whole node, a dict
+        splitting "avoidable" (a renewable part of the same plant serves the
+        same use -- the cheapest fix available) from "needs_supply_route"
+        (cultivation, semi-synthesis or bioproduction required before this
+        can become a medicine).
+
+    """
     rep = seed.sustainability_report(con)
     if species:
-        return next((r for r in rep if r["species"].lower() == species.lower()), None)
+        found = next((r for r in rep if r["species"].lower() == species.lower()), None)
+        if not found:
+            return {
+                "species": species,
+                "concern": "none",
+                "meaning": "No harvest concern recorded for this plant.",
+                **_HARVEST_VOCABULARY,
+            }
+        # Carry the vocabulary with the record. A bare label like
+        # "destructive_bark" invites a reader -- human or model -- to guess
+        # what else is renewable, and a live test showed exactly that: a model
+        # told a user to harvest roots instead, which this node classifies as
+        # destructive. A tool result must carry its own meaning.
+        return {
+            **found,
+            "meaning": _concern_meaning(found["concern"]),
+            **_HARVEST_VOCABULARY,
+        }
     return {
         "total_flagged": len(rep),
         "avoidable": [r for r in rep if r["concern"] == "avoidable"],
         "needs_supply_route": [r for r in rep if r["concern"] != "avoidable"],
         "note": "avoidable = a renewable part of the same plant serves the same "
-                "use. destructive_* = needs cultivation, semi-synthesis or "
-                "bioproduction before it can become a medicine.",
+        "use. destructive_* = needs cultivation, semi-synthesis or "
+        "bioproduction before it can become a medicine.",
     }
+
+
+#: Shipped with every sustainability answer so no caller has to infer which
+#: plant parts regrow. Derived from seed.py so the two cannot disagree.
+_HARVEST_VOCABULARY = {
+    "renewable_parts": sorted(seed.RENEWABLE_PARTS),
+    "destructive_parts": sorted(seed.DESTRUCTIVE_PARTS),
+    "warning": "Only the parts listed in renewable_parts regrow. Roots, bark, "
+    "corms and whole-plant harvest kill or maim the plant -- never "
+    "recommend them as a substitute.",
+}
+
+
+def _concern_meaning(concern: str) -> str:
+    """Plain-English meaning of a harvest-concern label."""
+    if concern == "none":
+        return "This part regrows. Harvesting is sustainable."
+    if concern == "avoidable":
+        return (
+            "A renewable part of THIS SAME plant is already recorded and "
+            "serves the same use. Switch to it."
+        )
+    part = concern.replace("destructive_", "")
+    return (
+        f"Harvesting the {part} kills or maims the plant, and no "
+        f"renewable part is recorded for it. Do NOT substitute another "
+        f"destructive part. The supply route must be cultivation, "
+        f"semi-synthesis, or bioproduction from the biosynthetic gene "
+        f"cluster."
+    )
 
 
 #: Compound-class keywords -> (polarity, the method that extracts it).
 #: ponytail: keyword inference, not computed logP. Swap for RDKit Crippen logP
 #: when RDKit becomes an optional extra; the interface does not change.
 _CLASSES = [
-    (("alkaloid", "ine", "amide"), "basic/moderately polar",
-     "Maceration in acidified ethanol-water, then acid-base partition"),
-    (("flavonoid", "flavon", "kolaviron", "rhamnetin", "stilbene"),
-     "moderately polar", "Ethanol-water maceration or percolation"),
-    (("saponin", "oside", "glucomoringin", "hypoxoside"), "polar",
-     "Water decoction or infusion"),
-    (("terpene", "olide", "limonoid", "khayanolide", "artemisinin", "gingerol",
-      "paradol", "sitosterol", "docosanol", "polygodial", "warburganal"),
-     "lipophilic", "Soxhlet, ultrasound- or microwave-assisted extraction"),
-    (("quinone", "anthraquinone", "alizarin", "lucidin", "damnacanthal"),
-     "moderately lipophilic", "Ethyl acetate partition after ethanol extraction"),
+    (
+        ("alkaloid", "ine", "amide"),
+        "basic/moderately polar",
+        "Maceration in acidified ethanol-water, then acid-base partition",
+    ),
+    (
+        ("flavonoid", "flavon", "kolaviron", "rhamnetin", "stilbene"),
+        "moderately polar",
+        "Ethanol-water maceration or percolation",
+    ),
+    (
+        ("saponin", "oside", "glucomoringin", "hypoxoside"),
+        "polar",
+        "Water decoction or infusion",
+    ),
+    (
+        (
+            "terpene",
+            "olide",
+            "limonoid",
+            "khayanolide",
+            "artemisinin",
+            "gingerol",
+            "paradol",
+            "sitosterol",
+            "docosanol",
+            "polygodial",
+            "warburganal",
+        ),
+        "lipophilic",
+        "Soxhlet, ultrasound- or microwave-assisted extraction",
+    ),
+    (
+        ("quinone", "anthraquinone", "alizarin", "lucidin", "damnacanthal"),
+        "moderately lipophilic",
+        "Ethyl acetate partition after ethanol extraction",
+    ),
 ]
 
 #: Traditional preparation -> what it would actually have pulled out.
@@ -126,9 +277,26 @@ _TRADITIONAL = {
 }
 
 
-@tool("analyse", "Propose a laboratory extraction protocol that reproduces a "
-                 "traditional preparation and then improves on it.")
+@tool(
+    "analyse",
+    "Propose a laboratory extraction protocol that reproduces a "
+    "traditional preparation and then improves on it.",
+)
 def extraction_plan(con, species: str) -> dict | None:
+    """Propose a laboratory extraction that reproduces a traditional method.
+
+    Works by inferring each constituent's polarity class from its name, then
+    picking the method that pulls that class. Where the traditional
+    preparation is water but an active is lipophilic, it raises
+    `mismatch_warning` -- the Artemisia lesson, where artemisinin is non-polar
+    so traditional teas are sub-therapeutic.
+
+    Returns:
+        A plan at evidence tier C, or None if the plant is unknown. Read the
+        `note` and `mandatory_before_any_hit_is_ranked` keys: the gates there
+        are not optional.
+
+    """
     p = get_plant(con, species)
     if not p:
         return None
@@ -139,34 +307,46 @@ def extraction_plan(con, species: str) -> dict | None:
             if any(k in low for k in keys):
                 if method not in seen:
                     seen.add(method)
-                    steps.append({"targets": [name], "polarity": polarity,
-                                  "method": method})
+                    steps.append(
+                        {"targets": [name], "polarity": polarity, "method": method}
+                    )
                 else:
-                    next(s for s in steps if s["method"] == method)["targets"].append(name)
+                    next(s for s in steps if s["method"] == method)["targets"].append(
+                        name
+                    )
                 break
     traditional = [
         {"preparation": prep, "would_extract": _TRADITIONAL.get(prep, "unknown")}
         for prep in p.get("preparation", [])
     ]
     mismatch = None
-    if any(s["polarity"] == "lipophilic" for s in steps) and \
-       any(t["preparation"] in ("decoction", "infusion") for t in traditional):
-        mismatch = ("The traditional water preparation does NOT efficiently "
-                    "extract the lipophilic active. This is the Artemisia "
-                    "lesson: artemisinin is non-polar, so teas are "
-                    "sub-therapeutic. Traditional preparation and effective "
-                    "dose are not the same thing.")
+    if any(s["polarity"] == "lipophilic" for s in steps) and any(
+        t["preparation"] in ("decoction", "infusion") for t in traditional
+    ):
+        mismatch = (
+            "The traditional water preparation does NOT efficiently "
+            "extract the lipophilic active. This is the Artemisia "
+            "lesson: artemisinin is non-polar, so teas are "
+            "sub-therapeutic. Traditional preparation and effective "
+            "dose are not the same thing."
+        )
     return {
-        "species": p["species"], "part": p.get("part"),
+        "species": p["species"],
+        "part": p.get("part"),
         "traditional_preparations": traditional,
-        "proposed_steps": steps or [{
-            "targets": [], "polarity": "unknown",
-            "method": "No constituent classes recognised. Start with the "
-                      "liquid-liquid partition cascade (hexane -> DCM -> ethyl "
-                      "acetate -> butanol -> water) and locate activity by "
-                      "bioassay-guided fractionation."}],
+        "proposed_steps": steps
+        or [
+            {
+                "targets": [],
+                "polarity": "unknown",
+                "method": "No constituent classes recognised. Start with the "
+                "liquid-liquid partition cascade (hexane -> DCM -> ethyl "
+                "acetate -> butanol -> water) and locate activity by "
+                "bioassay-guided fractionation.",
+            }
+        ],
         "fractionation": "hexane -> DCM -> ethyl acetate -> butanol -> water, "
-                         "assaying each band",
+        "assaying each band",
         "mismatch_warning": mismatch,
         "harvest_concern": p.get("harvest_concern"),
         "mandatory_before_any_hit_is_ranked": [
@@ -178,8 +358,8 @@ def extraction_plan(con, species: str) -> dict | None:
         ],
         "evidence": "C",
         "note": "A proposed protocol, not a validated one. Dereplicate first "
-                "(LC-MS/MS + GNPS against ANPDB/LOTUS/COCONUT) so you do not "
-                "re-isolate a known compound.",
+        "(LC-MS/MS + GNPS against ANPDB/LOTUS/COCONUT) so you do not "
+        "re-isolate a known compound.",
     }
 
 
@@ -200,109 +380,235 @@ _CODRUGS = {
 }
 
 
-@tool("analyse", "Screen a plant for likely interaction with a co-administered "
-                 "medicine (antiretrovirals, anti-TB, chemotherapy, "
-                 "anticoagulants).")
+def _shared_pathways(plant_risks: list[str], drug_enzyme: str | None) -> list[str]:
+    """Which of a plant's documented risks touch the drug's clearance route.
+
+    Two ways a risk counts as shared:
+
+    1. The names overlap, e.g. the plant inhibits "CYP3A4" and the drug is
+       cleared by "CYP3A4".
+    2. The plant affects P-glycoprotein and the drug is a CYP3A4 substrate.
+       These two are co-expressed in gut and liver and share many substrates,
+       so a P-gp effect commonly moves a CYP3A4 drug's exposure.
+
+    Args:
+        plant_risks: documented risks, upper-cased, e.g. ["CYP3A4", "P-GLYCOPROTEIN"].
+        drug_enzyme: the drug's clearance route, or None if unknown.
+
+    Returns:
+        The subset of plant_risks that overlap. Empty does NOT mean safe --
+        it means nothing is recorded. The caller must say so.
+
+    """
+    if not drug_enzyme:
+        return []
+    enzyme = drug_enzyme.upper()
+    shared = []
+    for risk in plant_risks:
+        names_overlap = enzyme in risk or risk in enzyme
+        pgp_with_3a4 = "P-GLYCOPROTEIN" in risk and enzyme.startswith("CYP3A4")
+        if names_overlap or pgp_with_3a4:
+            shared.append(risk)
+    return shared
+
+
+@tool(
+    "analyse",
+    "Screen a plant for likely interaction with a co-administered "
+    "medicine (antiretrovirals, anti-TB, chemotherapy, "
+    "anticoagulants).",
+)
 def interaction_check(con, species: str, drug: str) -> dict:
+    """Flag a possible interaction between a plant and a co-administered drug.
+
+    This matters in Africa specifically: concurrent use of herbal preparations
+    with antiretrovirals and anti-TB therapy is widespread, and a CYP3A4 or
+    P-glycoprotein effect can push drug levels into failure or toxicity.
+
+    Read `ceiling` before using the output. This is a documented-interaction
+    lookup and a shared-pathway flag -- NOT a prediction model, and never a
+    clinical clearance. An empty result means nothing is recorded, which is
+    not the same as safe.
+    """
     p = get_plant(con, species)
     drug_l = drug.strip().lower()
     co = _CODRUGS.get(drug_l)
     risks = [r.upper() for r in (p or {}).get("interaction_risk", [])]
-    shared = []
-    if co and risks:
-        enzyme = co[0].upper()
-        shared = [r for r in risks if enzyme in r or r in enzyme
-                  or "P-GLYCOPROTEIN" in r and enzyme.startswith("CYP3A4")]
+    shared = _shared_pathways(risks, co[0] if co else None)
     return {
         "species": (p or {}).get("species", species),
         "drug": drug,
         "drug_class": co[1] if co else "unknown to this node",
         "drug_cleared_by": co[0] if co else None,
-        "plant_documented_risks": risks or ["none recorded -- which means "
-                                            "UNKNOWN, not safe"],
+        "plant_documented_risks": risks
+        or ["none recorded -- which means UNKNOWN, not safe"],
         "shared_pathway": shared,
         "flag": ("REVIEW REQUIRED: documented overlap on " + ", ".join(shared))
-                if shared else
-                ("No documented overlap in this node. Absence of a record is "
-                 "not evidence of safety."),
+        if shared
+        else (
+            "No documented overlap in this node. Absence of a record is "
+            "not evidence of safety."
+        ),
         "evidence": "C",
         "ceiling": "This is a documented-interaction LOOKUP and a shared-pathway "
-                   "flag. It is not a prediction model. Quantitative CYP "
-                   "inhibition/induction prediction is W8's next stage and is "
-                   "not implemented. Never present this output as a clinical "
-                   "clearance.",
+        "flag. It is not a prediction model. Quantitative CYP "
+        "inhibition/induction prediction is W8's next stage and is "
+        "not implemented. Never present this output as a clinical "
+        "clearance.",
     }
 
 
 # --- COMPOUNDS: any molecule, not only plant constituents --------------------
 
-@tool("discover", "Register a compound of any origin -- natural, synthetic, "
-                  "semi-synthetic or an approved medicine -- so it can be "
-                  "screened, dosed and formulated like any other.")
-def add_compound(con, name: str, mw: float = 0.0, smiles: str = "",
-                 origin: str = "synthetic", note: str = "") -> dict:
+
+@tool(
+    "discover",
+    "Register a compound of any origin -- natural, synthetic, "
+    "semi-synthetic or an approved medicine -- so it can be "
+    "screened, dosed and formulated like any other.",
+)
+def add_compound(
+    con,
+    name: str,
+    mw: float = 0.0,
+    smiles: str = "",
+    origin: str = "synthetic",
+    note: str = "",
+) -> dict:
+    """Register any molecule so the node can work with it.
+
+    This is what makes the platform more than a plant database: a synthetic
+    lead, a semi-synthetic derivative or an approved medicine goes in here and
+    every downstream tool treats it identically to a plant constituent.
+
+    Args:
+        mw: molecular weight. Zero is allowed so a compound can be registered
+            before it is characterised, but assay_plan() will refuse to dose
+            it until this is set.
+        origin: natural, semi-synthetic, synthetic, or approved.
+
+    """
     run_id = store.add_run(con, "manual.add_compound", params={"name": name})
-    cid = store.add_entity(con, "compound", name, {
-        "mw": mw, "smiles": smiles, "origin": origin, "note": note,
-        "verified": False})
+    cid = store.add_entity(
+        con,
+        "compound",
+        name,
+        {"mw": mw, "smiles": smiles, "origin": origin, "note": note, "verified": False},
+    )
     store.finish_run(con, run_id)
     con.commit()
-    return {"id": cid, "name": name, "mw": mw, "origin": origin,
-            "evidence": "C" if not mw else "E0",
-            "note": "Registered. Molecular weight is required before dosing."}
+    return {
+        "id": cid,
+        "name": name,
+        "mw": mw,
+        "origin": origin,
+        "evidence": "C" if not mw else "E0",
+        "note": "Registered. Molecular weight is required before dosing.",
+    }
 
 
 #: Medicinal-chemistry moves, keyed by the defect they fix. Each is a standard,
 #: well-precedented transformation -- deliberately boring.
 _MEDCHEM = {
     "solubility": [
-        ("Add a basic amine (morpholine, piperazine, N-methylpiperazine)",
-         "Forms a salt; often 10-100x aqueous solubility. The single most "
-         "common fix."),
-        ("Introduce a hydroxyl or carboxylic acid", "Raises polarity; watch "
-         "that it does not kill membrane permeability."),
-        ("Disrupt crystal packing: add a methyl, break planarity",
-         "High-melting flat molecules are insoluble for packing reasons, not "
-         "polarity reasons."),
+        (
+            "Add a basic amine (morpholine, piperazine, N-methylpiperazine)",
+            "Forms a salt; often 10-100x aqueous solubility. The single most "
+            "common fix.",
+        ),
+        (
+            "Introduce a hydroxyl or carboxylic acid",
+            "Raises polarity; watch that it does not kill membrane permeability.",
+        ),
+        (
+            "Disrupt crystal packing: add a methyl, break planarity",
+            "High-melting flat molecules are insoluble for packing reasons, not "
+            "polarity reasons.",
+        ),
     ],
     "metabolism": [
-        ("Block the metabolic soft spot with fluorine", "Blocks CYP oxidation "
-         "at that position without much steric change."),
-        ("Replace a labile ester with an amide or oxadiazole",
-         "Esters are cleaved by plasma esterases within minutes."),
-        ("Deuterate the site of oxidation", "Kinetic isotope effect; modest "
-         "but sometimes decisive."),
+        (
+            "Block the metabolic soft spot with fluorine",
+            "Blocks CYP oxidation at that position without much steric change.",
+        ),
+        (
+            "Replace a labile ester with an amide or oxadiazole",
+            "Esters are cleaved by plasma esterases within minutes.",
+        ),
+        (
+            "Deuterate the site of oxidation",
+            "Kinetic isotope effect; modest but sometimes decisive.",
+        ),
     ],
     "toxicity": [
-        ("Remove the toxicophore: nitroaromatic, Michael acceptor, quinone, "
-         "aniline, furan", "These are structural alerts; removal is the first "
-         "move, not an optimisation."),
-        ("Reduce lipophilicity (lower logP)", "High logP correlates with "
-         "promiscuity and with hERG."),
-        ("Add a basic nitrogen away from the hERG pharmacophore, or remove it",
-         "hERG binding is driven by a basic amine plus lipophilicity."),
+        (
+            "Remove the toxicophore: nitroaromatic, Michael acceptor, quinone, "
+            "aniline, furan",
+            "These are structural alerts; removal is the first "
+            "move, not an optimisation.",
+        ),
+        (
+            "Reduce lipophilicity (lower logP)",
+            "High logP correlates with promiscuity and with hERG.",
+        ),
+        (
+            "Add a basic nitrogen away from the hERG pharmacophore, or remove it",
+            "hERG binding is driven by a basic amine plus lipophilicity.",
+        ),
     ],
     "potency": [
-        ("Rigidify: lock the bioactive conformation into a ring",
-         "Pays the entropic cost once rather than on every binding event."),
-        ("Grow into an adjacent pocket from the docked pose",
-         "Structure-guided; needs a trustworthy pose, not just a score."),
-        ("Bioisosteric replacement of a key group", "Keeps the interaction, "
-         "changes the properties around it."),
+        (
+            "Rigidify: lock the bioactive conformation into a ring",
+            "Pays the entropic cost once rather than on every binding event.",
+        ),
+        (
+            "Grow into an adjacent pocket from the docked pose",
+            "Structure-guided; needs a trustworthy pose, not just a score.",
+        ),
+        (
+            "Bioisosteric replacement of a key group",
+            "Keeps the interaction, changes the properties around it.",
+        ),
     ],
     "stability": [
-        ("Salt or co-crystal selection", "Often fixes hygroscopicity and "
-         "thermal stability without touching the structure."),
-        ("Remove hydrolytically labile groups", "Critical for 30 C / 75% RH "
-         "storage, which is the real condition, not 25 C."),
+        (
+            "Salt or co-crystal selection",
+            "Often fixes hygroscopicity and "
+            "thermal stability without touching the structure.",
+        ),
+        (
+            "Remove hydrolytically labile groups",
+            "Critical for 30 C / 75% RH "
+            "storage, which is the real condition, not 25 C.",
+        ),
     ],
 }
 
 
-@tool("design", "Propose derivatives of a compound that keep its scaffold but "
-                "fix a named defect: solubility, metabolism, toxicity, "
-                "potency or stability.")
+@tool(
+    "design",
+    "Propose derivatives of a compound that keep its scaffold but "
+    "fix a named defect: solubility, metabolism, toxicity, "
+    "potency or stability.",
+)
 def derivatise(con, compound: str, problem: str = "solubility") -> dict:
+    """Suggest scaffold-preserving changes that fix a named defect.
+
+    The scaffold is kept deliberately. For a natural product, evolution
+    already optimised the core for binding -- the work is fixing solubility,
+    metabolism and toxicity around it, not redesigning it.
+
+    Args:
+        problem: solubility, metabolism, toxicity, potency or stability. The
+            returned `valid_problems` lists them.
+
+    Returns:
+        Standard medicinal-chemistry moves at tier C. Read `ceiling`: these
+        are suggestions for a chemist to apply by hand, NOT generated
+        structures. Generative design needs RDKit and REINVENT4, not yet
+        wired in.
+
+    """
     key = problem.strip().lower()
     moves = _MEDCHEM.get(key)
     e = store.get_entity(con, "compound", compound)
@@ -314,47 +620,91 @@ def derivatise(con, compound: str, problem: str = "solubility") -> dict:
         "valid_problems": sorted(_MEDCHEM),
         "proposed_moves": [{"change": c, "why": w} for c, w in (moves or [])],
         "keep": "Preserve the scaffold. For a natural product, evolution "
-                "already optimised the core for binding -- change what is "
-                "around it, not the core itself.",
-        "then": ["Check synthetic accessibility (retrosynthesis) before "
-                 "committing: an unmakeable analogue is not a design.",
-                 "Semi-synthesis from the natural precursor is usually faster "
-                 "and cheaper than total synthesis -- the artemisinin to "
-                 "artesunate route.",
-                 "Re-screen; do not assume the change preserved activity."],
+        "already optimised the core for binding -- change what is "
+        "around it, not the core itself.",
+        "then": [
+            "Check synthetic accessibility (retrosynthesis) before "
+            "committing: an unmakeable analogue is not a design.",
+            "Semi-synthesis from the natural precursor is usually faster "
+            "and cheaper than total synthesis -- the artemisinin to "
+            "artesunate route.",
+            "Re-screen; do not assume the change preserved activity.",
+        ],
         "evidence": "C",
         "ceiling": "RULE-BASED SUGGESTIONS, not generated structures. No "
-                   "chemistry engine is running here: these are standard "
-                   "medicinal-chemistry moves a chemist must apply by hand. "
-                   "Generative design (REINVENT4) and retrosynthesis "
-                   "(AiZynthFinder) are specified in docs/05-workflows.md and "
-                   "not yet implemented.",
+        "chemistry engine is running here: these are standard "
+        "medicinal-chemistry moves a chemist must apply by hand. "
+        "Generative design (REINVENT4) and retrosynthesis "
+        "(AiZynthFinder) are specified in docs/05-workflows.md and "
+        "not yet implemented.",
     }
 
 
 # --- DOSING: the arithmetic that gates every bench experiment ----------------
 
-@tool("analyse", "Plan a dose-response or MIC assay: serial dilutions, stock "
-                 "solution, DMSO limit, and how much compound you actually "
-                 "need to weigh out.")
-def assay_plan(con, compound: str, mw: float = 0.0,
-               top_ug_ml: float = 128.0, dilutions: int = 11,
-               replicates: int = 3, well_volume_ul: float = 100.0,
-               stock_mm: float = 10.0, dmso_limit_pct: float = 1.0) -> dict:
+
+@tool(
+    "analyse",
+    "Plan a dose-response or MIC assay: serial dilutions, stock "
+    "solution, DMSO limit, and how much compound you actually "
+    "need to weigh out.",
+)
+def assay_plan(
+    con,
+    compound: str,
+    mw: float = 0.0,
+    top_ug_ml: float = 128.0,
+    dilutions: int = 11,
+    replicates: int = 3,
+    well_volume_ul: float = 100.0,
+    stock_mm: float = 10.0,
+    dmso_limit_pct: float = 1.0,
+) -> dict:
+    """Plan a broth-microdilution MIC assay, and refuse plans that cannot work.
+
+    Arithmetic that looks trivial and quietly ruins plates. The conversion is
+    `uM = ug/mL * 1000 / MW`, and the series halves at each step.
+
+    The reason this function exists is `BLOCKER`. Solvent fraction at the top
+    well is `top_uM / stock_uM`; above about 1% the DMSO alone inhibits
+    bacterial growth, so the plate measures the solvent rather than the
+    compound and looks like a broad-spectrum hit. When that would happen, the
+    result carries a BLOCKER key naming the minimum stock concentration or the
+    maximum top concentration that would work. This fires more often than
+    people expect.
+
+    Args:
+        mw: molecular weight. Taken from the node if the compound is
+            registered; required either way.
+        top_ug_ml: highest concentration tested, halved `dilutions` times.
+        stock_mm: concentration of the DMSO stock you will prepare.
+        dmso_limit_pct: tolerance of the organism. Lower it to ~0.1 for
+            mammalian cells.
+
+    Returns:
+        The dilution series in both units, the stock to prepare, the controls,
+        and `compound_needed_mg` -- how much to weigh out, which is how a team
+        learns before fieldwork that the plate needs more material than the
+        extraction will yield.
+
+    """
     e = store.get_entity(con, "compound", compound)
     if not mw and e:
         mw = float(e["props"].get("mw") or 0)
     if not mw:
-        return {"error": f"molecular weight unknown for {compound!r}. "
-                         f"Pass mw=..., or register it with add_compound.",
-                "compound": compound}
+        return {
+            "error": f"molecular weight unknown for {compound!r}. "
+            f"Pass mw=..., or register it with add_compound.",
+            "compound": compound,
+        }
 
     # ug/mL  <->  uM :  uM = ug/mL * 1000 / MW
     series = []
     c = top_ug_ml
     for i in range(dilutions):
-        series.append({"step": i + 1, "ug_per_ml": round(c, 4),
-                       "uM": round(c * 1000.0 / mw, 4)})
+        series.append(
+            {"step": i + 1, "ug_per_ml": round(c, 4), "uM": round(c * 1000.0 / mw, 4)}
+        )
         c /= 2.0
 
     top_uM = top_ug_ml * 1000.0 / mw
@@ -362,24 +712,31 @@ def assay_plan(con, compound: str, mw: float = 0.0,
     # Volume of DMSO stock in each top-concentration well, as a fraction.
     dmso_pct = 100.0 * top_uM / stock_uM if stock_uM else float("inf")
 
-    wells = (dilutions + 2) * replicates          # + growth and sterility controls
+    wells = (dilutions + 2) * replicates  # + growth and sterility controls
     total_ul = wells * well_volume_ul
     # Mass actually consumed: integral of the halving series over the plate.
-    mass_ug = sum(s["ug_per_ml"] * well_volume_ul / 1000.0
-                  for s in series) * replicates
+    mass_ug = sum(s["ug_per_ml"] * well_volume_ul / 1000.0 for s in series) * replicates
     stock_ul_needed = (top_uM / stock_uM) * well_volume_ul * replicates * 2
 
     out = {
-        "compound": compound, "mw": mw,
+        "compound": compound,
+        "mw": mw,
         "series": series,
         "top": {"ug_per_ml": top_ug_ml, "uM": round(top_uM, 3)},
-        "stock": {"mM": stock_mm, "solvent": "DMSO",
-                  "mg_in_1ml": round(stock_mm * mw / 1000.0, 3),
-                  "ul_needed_for_this_plate": round(stock_ul_needed, 1)},
+        "stock": {
+            "mM": stock_mm,
+            "solvent": "DMSO",
+            "mg_in_1ml": round(stock_mm * mw / 1000.0, 3),
+            "ul_needed_for_this_plate": round(stock_ul_needed, 1),
+        },
         "dmso_pct_at_top": round(dmso_pct, 3),
-        "plate": {"format": "96-well", "well_volume_ul": well_volume_ul,
-                  "wells_used": wells, "total_volume_ul": total_ul,
-                  "replicates": replicates},
+        "plate": {
+            "format": "96-well",
+            "well_volume_ul": well_volume_ul,
+            "wells_used": wells,
+            "total_volume_ul": total_ul,
+            "replicates": replicates,
+        },
         "compound_needed_mg": round(mass_ug / 1000.0, 4),
         "controls_required": [
             "growth control: inoculum, no compound",
@@ -389,7 +746,7 @@ def assay_plan(con, compound: str, mw: float = 0.0,
             "detergent control (0.01% Triton) to catch colloidal aggregation",
         ],
         "method": "Broth microdilution, CLSI/EUCAST. Prepare compound at 2x in "
-                  "50 uL, add 50 uL of 2x inoculum.",
+        "50 uL, add 50 uL of 2x inoculum.",
         "evidence": "C",
     }
     if dmso_pct > dmso_limit_pct:
@@ -399,16 +756,42 @@ def assay_plan(con, compound: str, mw: float = 0.0,
             f"growth and the result will be meaningless. Fix by raising the "
             f"stock to >= {top_uM / (dmso_limit_pct / 100.0) / 1000.0:.1f} mM, "
             f"or lowering the top concentration to "
-            f"<= {stock_uM * dmso_limit_pct / 100.0 * mw / 1000.0:.1f} ug/mL.")
+            f"<= {stock_uM * dmso_limit_pct / 100.0 * mw / 1000.0:.1f} ug/mL."
+        )
     return out
 
 
-@tool("analyse", "Scale from a bench quantity to a production batch: material "
-                 "needed, yield, and whether the cost per course is reachable.")
-def production_estimate(con, compound: str, dose_mg_per_day: float = 500.0,
-                        days_per_course: float = 7.0, courses: int = 100000,
-                        yield_pct: float = 2.0, steps: int = 3,
-                        target_price_usd: float = 1.0) -> dict:
+@tool(
+    "analyse",
+    "Scale from a bench quantity to a production batch: material "
+    "needed, yield, and whether the cost per course is reachable.",
+)
+def production_estimate(
+    con,
+    compound: str,
+    dose_mg_per_day: float = 500.0,
+    days_per_course: float = 7.0,
+    courses: int = 100000,
+    yield_pct: float = 2.0,
+    steps: int = 3,
+    target_price_usd: float = 1.0,
+) -> dict:
+    """Scale a dose to a production campaign and test it against a price.
+
+    Its value is finding order-of-magnitude blockers in a second rather than
+    in year three. A programme that needs hundreds of tonnes of bark should
+    discover that before the fieldwork, not after.
+
+    Set `target_price_usd` first and treat it as a design constraint on the
+    molecule: step count, catalyst cost and starting-material availability
+    are chosen against it, not discovered afterwards.
+
+    Returns:
+        Tonnage, starting material and implied API cost per kg, at tier C.
+        Read `ceiling`: this is arithmetic, not a process model -- no solvent
+        volumes, no equipment, no GMP overhead.
+
+    """
     api_per_course_g = dose_mg_per_day * days_per_course / 1000.0
     api_total_kg = api_per_course_g * courses / 1000.0
     # Overall yield compounds across steps if a multi-step route is used.
@@ -416,37 +799,58 @@ def production_estimate(con, compound: str, dose_mg_per_day: float = 500.0,
     starting_kg = api_total_kg / overall if overall else float("inf")
     return {
         "compound": compound,
-        "per_course": {"api_g": round(api_per_course_g, 3),
-                       "dose_mg_per_day": dose_mg_per_day,
-                       "days": days_per_course},
+        "per_course": {
+            "api_g": round(api_per_course_g, 3),
+            "dose_mg_per_day": dose_mg_per_day,
+            "days": days_per_course,
+        },
         "campaign": {"courses": courses, "api_total_kg": round(api_total_kg, 2)},
-        "route": {"steps": steps, "overall_yield_pct": yield_pct,
-                  "starting_material_kg": round(starting_kg, 1)},
+        "route": {
+            "steps": steps,
+            "overall_yield_pct": yield_pct,
+            "starting_material_kg": round(starting_kg, 1),
+        },
         "plant_material_warning": (
             "If the starting material is harvested plant biomass, multiply "
             "again by the extraction yield -- typically 0.01-1% dry weight. "
             "This is where natural-product programmes discover they need "
             "tonnes of a threatened species, usually too late. Check "
-            "sustainability() and prefer semi-synthesis or bioproduction."),
+            "sustainability() and prefer semi-synthesis or bioproduction."
+        ),
         "cost_target": {
             "usd_per_course": target_price_usd,
             "implied_api_cost_usd_per_kg": round(
-                target_price_usd / api_per_course_g * 1000.0, 2)
-            if api_per_course_g else None,
+                target_price_usd / api_per_course_g * 1000.0, 2
+            )
+            if api_per_course_g
+            else None,
             "note": "Set the access price first and treat it as a design "
-                    "constraint on the molecule: step count, catalyst cost and "
-                    "starting-material availability are chosen against it."},
+            "constraint on the molecule: step count, catalyst cost and "
+            "starting-material availability are chosen against it.",
+        },
         "evidence": "C",
         "ceiling": "Arithmetic, not a process model. No solvent volumes, no "
-                   "equipment costing, no GMP overhead, no regulatory cost. "
-                   "Use it to find order-of-magnitude blockers early, not to "
-                   "budget a plant.",
+        "equipment costing, no GMP overhead, no regulatory cost. "
+        "Use it to find order-of-magnitude blockers early, not to "
+        "budget a plant.",
     }
 
 
 # --- schemas, shared by every AI face ---------------------------------------
 
 _JSON_TYPES = {str: "string", int: "integer", float: "number", bool: "boolean"}
+
+
+def call(con, name: str, args: dict | None = None):
+    """The single dispatch point. Every face -- web, MCP, agent -- goes here.
+
+    Raises ValueError for an unknown tool, naming what does exist so a model
+    can correct itself rather than guess again.
+    """
+    if name not in CATALOGUE:
+        raise ValueError(f"unknown tool {name!r}; have: {', '.join(sorted(CATALOGUE))}")
+    fn, _policy, _desc = CATALOGUE[name]
+    return fn(con, **(args or {}))
 
 
 def tool_schemas() -> list[dict]:
@@ -470,10 +874,15 @@ def tool_schemas() -> list[dict]:
             props[pname] = {"type": jtype}
             if p.default is inspect.Parameter.empty:
                 required.append(pname)
-        out.append({
-            "name": name,
-            "description": f"[{policy}] {desc}",
-            "inputSchema": {"type": "object", "properties": props,
-                            "required": required},
-        })
+        out.append(
+            {
+                "name": name,
+                "description": f"[{policy}] {desc}",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": props,
+                    "required": required,
+                },
+            }
+        )
     return out

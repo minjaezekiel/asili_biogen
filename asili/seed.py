@@ -22,14 +22,22 @@ RENEWABLE_PARTS = {"leaves", "leaf", "seeds", "seed", "fruit", "flower", "aerial
 def seed_file() -> Path:
     """Works from a source checkout and from an installed wheel."""
     here = Path(__file__).parent
-    for candidate in (here / "_seed" / "plants.yaml",
-                      here.parent / "data" / "seed" / "plants.yaml"):
+    for candidate in (
+        here / "_seed" / "plants.yaml",
+        here.parent / "data" / "seed" / "plants.yaml",
+    ):
         if candidate.exists():
             return candidate
     raise FileNotFoundError("plants.yaml not found")
 
 
 def load_records(path: Path | None = None) -> list[dict]:
+    """Parse the seed YAML and return its records, unmodified.
+
+    No validation happens here on purpose: ingest() is where records are
+    interpreted, so a reviewer can read the raw file and the loader side by
+    side without one hiding the other.
+    """
     doc = yaml.safe_load((path or seed_file()).read_text())
     return doc["records"]
 
@@ -41,7 +49,7 @@ def harvest_concern(record: dict) -> str:
     if not destructive:
         return "none"
     if any(p in RENEWABLE_PARTS for p in parts):
-        return "avoidable"          # a renewable part exists -- prefer it
+        return "avoidable"  # a renewable part exists -- prefer it
     return f"destructive_{destructive[0]}"
 
 
@@ -58,19 +66,24 @@ def ingest(con, path: Path | None = None) -> dict:
         derived = harvest_concern(rec)
         claimed = rec.get("harvest_concern")
 
-        plant_id = store.add_entity(con, "plant", species, {
-            "common": _as_list(rec.get("common")),
-            "part": _as_list(rec.get("part")),
-            "preparation": _as_list(rec.get("preparation")),
-            "harvest_concern": derived,
-            "harvest_concern_claimed": claimed,
-            "cites": rec.get("cites"),
-            "cultivated": rec.get("cultivated", False),
-            "toxicity_flag": rec.get("toxicity_flag"),
-            "interaction_risk": _as_list(rec.get("interaction_risk")),
-            "teaches": (rec.get("teaches") or "").strip(),
-            "verified": rec.get("verified", False),
-        })
+        plant_id = store.add_entity(
+            con,
+            "plant",
+            species,
+            {
+                "common": _as_list(rec.get("common")),
+                "part": _as_list(rec.get("part")),
+                "preparation": _as_list(rec.get("preparation")),
+                "harvest_concern": derived,
+                "harvest_concern_claimed": claimed,
+                "cites": rec.get("cites"),
+                "cultivated": rec.get("cultivated", False),
+                "toxicity_flag": rec.get("toxicity_flag"),
+                "interaction_risk": _as_list(rec.get("interaction_risk")),
+                "teaches": (rec.get("teaches") or "").strip(),
+                "verified": rec.get("verified", False),
+            },
+        )
         counts["plants"] += 1
 
         tier = rec["evidence"]
@@ -82,7 +95,9 @@ def ingest(con, path: Path | None = None) -> dict:
 
         for use in _as_list(rec.get("uses")):
             store.add_traditional_use(
-                con, plant_id, use,
+                con,
+                plant_id,
+                use,
                 source_kind="published",
                 source_ref="data/seed/plants.yaml",
                 consent_status=rec["consent_status"],
@@ -101,17 +116,25 @@ def sustainability_report(con) -> list[dict]:
     for e in store.entities(con, "plant"):
         p = e["props"]
         if p.get("harvest_concern") != "none":
-            out.append({
-                "species": e["ref"],
-                "part": p.get("part"),
-                "concern": p.get("harvest_concern"),
-                "cites": p.get("cites"),
-                "cultivated": p.get("cultivated"),
-            })
+            out.append(
+                {
+                    "species": e["ref"],
+                    "part": p.get("part"),
+                    "concern": p.get("harvest_concern"),
+                    "cites": p.get("cites"),
+                    "cultivated": p.get("cultivated"),
+                }
+            )
     return out
 
 
 def _as_list(v) -> list:
+    """Normalise a YAML field that may be a scalar, a list, or absent.
+
+    The seed file lets a reviewer write `part: leaves` or
+    `part: [leaves, seeds]`, because forcing list syntax everywhere makes the
+    file harder for a non-programmer to edit correctly.
+    """
     if v is None:
         return []
     return v if isinstance(v, list) else [v]

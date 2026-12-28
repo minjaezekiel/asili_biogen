@@ -14,7 +14,6 @@ change.
 from __future__ import annotations
 
 import html
-import json
 from datetime import date
 
 from . import evidence
@@ -66,119 +65,177 @@ button { font:inherit; font-size:.9rem; padding:.5rem 1.1rem; cursor:pointer;
 
 PRINT_BUTTON = (
     '<div class="noprint"><button onclick="window.print()">'
-    'Print or save as PDF</button></div>'
+    "Print or save as PDF</button></div>"
 )
 
 
-def _e(x) -> str:
+def escape(x) -> str:
+    """HTML-escape any value. Public: callers outside this module need it."""
     return html.escape(str(x if x is not None else ""))
 
 
 def tier_badge(t: str) -> str:
+    """Render an evidence tier as a badge, with its meaning as a tooltip.
+
+    C is styled differently from E0-E4 on purpose: it is a different kind of
+    claim, not a lower grade on the same scale.
+    """
     cls = "tier C" if t == "C" else "tier"
-    return f'<span class="{cls}" title="{_e(evidence.describe(t))}">{_e(t)}</span>'
+    return (
+        f'<span class="{cls}" title="{escape(evidence.describe(t))}">{escape(t)}</span>'
+    )
 
 
 def section(title: str, body: str) -> str:
-    return f"<h2>{_e(title)}</h2>\n{body}"
+    """One report section. `body` is trusted HTML; escape before passing it."""
+    return f"<h2>{escape(title)}</h2>\n{body}"
 
 
 def table(headers: list[str], rows: list[list[str]]) -> str:
+    """Render a table. Cells are trusted HTML -- escape() them first."""
     if not rows:
         return '<p class="prov">no rows</p>'
-    head = "".join(f"<th>{_e(h)}</th>" for h in headers)
-    body = "".join(
-        "<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in rows
-    )
+    head = "".join(f"<th>{escape(h)}</th>" for h in headers)
+    body = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in rows)
     return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
 
 
 def note(text: str, kind: str = "") -> str:
-    return f'<div class="note {kind}">{_e(text)}</div>'
+    """A callout. kind is "" (neutral), "warn" (amber) or "stop" (red).
+
+    Text is escaped here, because notes usually carry messages from tool
+    output rather than hand-written markup.
+    """
+    return f'<div class="note {kind}">{escape(text)}</div>'
 
 
-def render(title: str, question: str, blocks: list[str],
-           author: str = "", node: str = "") -> str:
+def render(
+    title: str, question: str, blocks: list[str], author: str = "", node: str = ""
+) -> str:
     """Assemble a printable report."""
-    meta = " · ".join(filter(None, [
-        author, node, date.today().isoformat(), "Asili Biogen"]))
+    meta = " · ".join(
+        filter(None, [author, node, date.today().isoformat(), "Asili Biogen"])
+    )
     caveat = note(
         "Every claim in this report carries an evidence tier. C means a "
         "computational prediction with no experimental evidence behind it, and "
         "is a different kind of claim from E0-E4, not a lower grade. Nothing "
-        "here is a clinical recommendation.", "warn")
+        "here is a clinical recommendation.",
+        "warn",
+    )
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{_e(title)}</title><style>{CSS}</style></head>
+<title>{escape(title)}</title><style>{CSS}</style></head>
 <body>
-<h1>{_e(title)}</h1>
-<p class="sub">{_e(meta)}</p>
+<h1>{escape(title)}</h1>
+<p class="sub">{escape(meta)}</p>
 {PRINT_BUTTON}
 <h2>Question</h2>
-<p>{_e(question)}</p>
+<p>{escape(question)}</p>
 {caveat}
 {chr(10).join(blocks)}
 <h2>Evidence ladder</h2>
-{table(["Tier", "Meaning"],
-       [[tier_badge(t), _e(m)] for t, m in evidence.TIERS.items()])}
+{
+        table(
+            ["Tier", "Meaning"],
+            [[tier_badge(t), escape(m)] for t, m in evidence.TIERS.items()],
+        )
+    }
 {PRINT_BUTTON}
 </body></html>"""
 
 
-def plant_report(plant: dict, extraction: dict | None = None,
-                 interactions: list[dict] | None = None, author: str = "") -> str:
+def plant_report(
+    plant: dict,
+    extraction: dict | None = None,
+    interactions: list[dict] | None = None,
+    author: str = "",
+) -> str:
     """A complete, printable dossier for one medicinal plant."""
     sp = plant["species"]
     blocks = []
 
-    rows = [["Also called", _e(", ".join(plant.get("common") or []) or "--")],
-            ["Part used", _e(", ".join(plant.get("part") or []))],
-            ["Traditional preparation", _e(", ".join(plant.get("preparation") or []))],
-            ["Traditional uses", _e(", ".join(
-                u["use_text"] for u in plant.get("traditional_uses", [])))],
-            ["Evidence tiers present", " ".join(
-                tier_badge(t) for t in plant.get("evidence_tiers", []))]]
+    rows = [
+        ["Also called", escape(", ".join(plant.get("common") or []) or "--")],
+        ["Part used", escape(", ".join(plant.get("part") or []))],
+        ["Traditional preparation", escape(", ".join(plant.get("preparation") or []))],
+        [
+            "Traditional uses",
+            escape(", ".join(u["use_text"] for u in plant.get("traditional_uses", []))),
+        ],
+        [
+            "Evidence tiers present",
+            " ".join(tier_badge(t) for t in plant.get("evidence_tiers", [])),
+        ],
+    ]
     blocks.append(section("The plant", table(["", ""], rows)))
 
     if plant.get("caveat"):
         blocks.append(note(plant["caveat"], "stop"))
 
     if plant.get("compounds"):
-        blocks.append(section("Known constituents", "<ul>" + "".join(
-            f"<li>{_e(c)}</li>" for c in plant["compounds"]) + "</ul>"))
+        blocks.append(
+            section(
+                "Known constituents",
+                "<ul>"
+                + "".join(f"<li>{escape(c)}</li>" for c in plant["compounds"])
+                + "</ul>",
+            )
+        )
 
     safety = []
     if plant.get("toxicity_flag"):
         safety.append(note("Toxicity: " + plant["toxicity_flag"], "stop"))
     if plant.get("interaction_risk"):
-        safety.append(note("Documented interaction risk: "
-                           + ", ".join(plant["interaction_risk"]), "warn"))
+        safety.append(
+            note(
+                "Documented interaction risk: " + ", ".join(plant["interaction_risk"]),
+                "warn",
+            )
+        )
     if not safety:
-        safety.append(note("No toxicity or interaction record in this node. "
-                           "That means UNKNOWN, not safe.", "warn"))
+        safety.append(
+            note(
+                "No toxicity or interaction record in this node. "
+                "That means UNKNOWN, not safe.",
+                "warn",
+            )
+        )
     blocks.append(section("Safety", "".join(safety)))
 
     hc = plant.get("harvest_concern")
     if hc and hc != "none":
-        msg = ("A renewable part of this same plant serves the same use. Use it."
-               if hc == "avoidable" else
-               "Harvesting this part damages or kills the plant. A lead from "
-               "this species must produce a cultivation, semi-synthesis or "
-               "bioproduction route -- never a harvest plan.")
-        extra = (f" CITES {plant['cites']}." if plant.get("cites") else "")
-        blocks.append(section("Sustainability",
-                              note(f"{hc}. {msg}{extra}", "warn")))
+        msg = (
+            "A renewable part of this same plant serves the same use. Use it."
+            if hc == "avoidable"
+            else "Harvesting this part damages or kills the plant. A lead from "
+            "this species must produce a cultivation, semi-synthesis or "
+            "bioproduction route -- never a harvest plan."
+        )
+        extra = f" CITES {plant['cites']}." if plant.get("cites") else ""
+        blocks.append(section("Sustainability", note(f"{hc}. {msg}{extra}", "warn")))
 
     if extraction:
-        rows = [[_e(s["method"]), _e(s["polarity"]), _e(", ".join(s["targets"]))]
-                for s in extraction["proposed_steps"]]
+        rows = [
+            [
+                escape(s["method"]),
+                escape(s["polarity"]),
+                escape(", ".join(s["targets"])),
+            ]
+            for s in extraction["proposed_steps"]
+        ]
         body = table(["Proposed method", "Polarity", "Targets"], rows)
         if extraction.get("mismatch_warning"):
             body += note(extraction["mismatch_warning"], "warn")
-        body += "<h3>Before any hit is ranked</h3><ul>" + "".join(
-            f"<li>{_e(x)}</li>"
-            for x in extraction["mandatory_before_any_hit_is_ranked"]) + "</ul>"
+        body += (
+            "<h3>Before any hit is ranked</h3><ul>"
+            + "".join(
+                f"<li>{escape(x)}</li>"
+                for x in extraction["mandatory_before_any_hit_is_ranked"]
+            )
+            + "</ul>"
+        )
         body += note(extraction["note"])
         blocks.append(section("Extraction plan  " + tier_badge("C"), body))
 
@@ -190,18 +247,57 @@ def plant_report(plant: dict, extraction: dict | None = None,
 
     prov = plant.get("traditional_uses") or []
     if prov:
-        rows = [[_e(u["use_text"]), _e(u["source_kind"]), _e(u["source_ref"]),
-                 _e(u.get("community") or "--"), _e(u["consent_status"])]
-                for u in prov]
-        blocks.append(section(
-            "Provenance and consent",
-            table(["Use", "Source kind", "Source", "Community", "Consent"], rows)
-            + note("Attribution is a query result, not a promise. Records "
-                   "marked published_literature derive from published sources; "
-                   "field records require prior informed consent and an "
-                   "access-and-benefit-sharing agreement under the Nagoya "
-                   "Protocol.")))
+        rows = [
+            [
+                escape(u["use_text"]),
+                escape(u["source_kind"]),
+                escape(u["source_ref"]),
+                escape(u.get("community") or "--"),
+                escape(u["consent_status"]),
+            ]
+            for u in prov
+        ]
+        blocks.append(
+            section(
+                "Provenance and consent",
+                table(["Use", "Source kind", "Source", "Community", "Consent"], rows)
+                + note(
+                    "Attribution is a query result, not a promise. Records "
+                    "marked published_literature derive from published sources; "
+                    "field records require prior informed consent and an "
+                    "access-and-benefit-sharing agreement under the Nagoya "
+                    "Protocol."
+                ),
+            )
+        )
 
-    return render(f"{sp}: discovery dossier",
-                  f"What does this node know about {sp}, and what should a "
-                  f"laboratory do next?", blocks, author=author)
+    return render(
+        f"{sp}: discovery dossier",
+        f"What does this node know about {sp}, and what should a laboratory do next?",
+        blocks,
+        author=author,
+    )
+
+
+#: Co-administered drugs screened by default when a plant has a known risk.
+DEFAULT_SCREEN_AGAINST = ("efavirenz", "rifampicin")
+
+
+def dossier_for(con, species: str, author: str = "") -> str | None:
+    """Assemble a plant's full printable dossier. One builder, every face.
+
+    Returns None if the node does not hold that plant.
+    """
+    from . import services
+
+    plant = services.get_plant(con, species)
+    if not plant:
+        return None
+    name = plant["species"]
+    drugs = DEFAULT_SCREEN_AGAINST if plant.get("interaction_risk") else ()
+    return plant_report(
+        plant,
+        services.extraction_plan(con, name),
+        [services.interaction_check(con, name, d) for d in drugs],
+        author=author,
+    )

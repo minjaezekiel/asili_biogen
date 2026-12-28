@@ -3,6 +3,7 @@
 ponytail: asserts in __main__, no pytest required. Add a framework when there
 are enough tests to need fixtures.
 """
+
 import sys
 from pathlib import Path
 
@@ -43,8 +44,10 @@ def test_harvest_concern_is_derived_not_trusted():
     assert seed.harvest_concern({"part": ["bark", "leaves"]}) == "avoidable"
     assert seed.harvest_concern({"part": ["leaves"]}) == "none"
     # a record lying about itself does not change the derivation
-    assert seed.harvest_concern({"part": "roots", "harvest_concern": "none"}) \
+    assert (
+        seed.harvest_concern({"part": "roots", "harvest_concern": "none"})
         == "destructive_roots"
+    )
 
 
 def test_seed_loads_and_stays_unverified(con):
@@ -73,8 +76,10 @@ def test_provenance_chain_reaches_the_community(con):
 
 def test_search_finds_a_plant(con):
     seed.ingest(con)
-    assert any(h["ref"] == "Moringa oleifera"
-               for h in store.search(con, "Moringa", kind="plant"))
+    assert any(
+        h["ref"] == "Moringa oleifera"
+        for h in store.search(con, "Moringa", kind="plant")
+    )
 
 
 def test_dosing_arithmetic(con):
@@ -117,23 +122,40 @@ def test_every_tool_declares_a_policy_and_schema():
 
 def test_predictions_are_labelled_C(con):
     seed.ingest(con)
-    for out in (services.extraction_plan(con, "Artemisia annua"),
-                services.interaction_check(con, "Sutherlandia frutescens", "efavirenz"),
-                services.derivatise(con, "anything", "potency"),
-                services.production_estimate(con, "anything")):
+    for out in (
+        services.extraction_plan(con, "Artemisia annua"),
+        services.interaction_check(con, "Sutherlandia frutescens", "efavirenz"),
+        services.derivatise(con, "anything", "potency"),
+        services.production_estimate(con, "anything"),
+    ):
         assert out["evidence"] == "C", out
 
 
 def test_agent_loop_executes_tools_and_stops(con):
     """The loop is verified without a model: stub the HTTP call."""
     from asili import agent
+
     seed.ingest(con)
     scripted = [
-        {"message": {"role": "assistant", "tool_calls": [
-            {"function": {"name": "get_plant",
-                          "arguments": {"species": "Prunus africana"}}}]}},
-        {"message": {"role": "assistant",
-                     "content": "Prunus africana is CITES Appendix II."}},
+        {
+            "message": {
+                "role": "assistant",
+                "tool_calls": [
+                    {
+                        "function": {
+                            "name": "get_plant",
+                            "arguments": {"species": "Prunus africana"},
+                        }
+                    }
+                ],
+            }
+        },
+        {
+            "message": {
+                "role": "assistant",
+                "content": "Prunus africana is CITES Appendix II.",
+            }
+        },
     ]
     seen = []
 
@@ -158,9 +180,13 @@ def test_agent_loop_executes_tools_and_stops(con):
 
 def test_agent_survives_a_bad_tool_call(con):
     from asili import agent
+
     scripted = [
-        {"message": {"tool_calls": [
-            {"function": {"name": "no_such_tool", "arguments": {}}}]}},
+        {
+            "message": {
+                "tool_calls": [{"function": {"name": "no_such_tool", "arguments": {}}}]
+            }
+        },
         {"message": {"content": "I could not do that."}},
     ]
     n = [0]
@@ -194,14 +220,15 @@ def test_timeout_becomes_advice_not_a_traceback(con):
     except RuntimeError as exc:
         assert "did not answer within" in str(exc)
         assert "smaller model" in str(exc), "no actionable suggestion"
-    except TimeoutError:
-        raise AssertionError("raw TimeoutError reached the user")
+    except TimeoutError as exc:
+        raise AssertionError("raw TimeoutError reached the user") from exc
     finally:
         agent._post, agent.available = real, real_avail
 
 
 def test_unknown_model_fails_before_waiting(con):
     from asili import agent
+
     real = agent.available
     agent.available = lambda host="": ["llama3.2:3b"]
     try:
@@ -212,6 +239,96 @@ def test_unknown_model_fails_before_waiting(con):
         raise AssertionError("accepted a model that is not installed")
     finally:
         agent.available = real
+
+
+def test_dispatch_lives_in_services_not_in_a_face(con):
+    """Every face must reach tools through one dispatcher.
+
+    Guards the layering rule in docs/02-architecture.md: the agent and the MCP
+    server used to import call_tool from the web face, which made a CLI
+    feature depend on the HTTP layer.
+    """
+    import asili.agent as agent_mod
+    import asili.mcp_server as mcp_mod
+    import asili.web as web_mod
+
+    assert not hasattr(web_mod, "call_tool"), "dispatch leaked back into web"
+    for mod in (agent_mod, mcp_mod, web_mod):
+        src = Path(mod.__file__).read_text()
+        assert "from .web import" not in src, f"{mod.__name__} imports the web face"
+
+    seed.ingest(con)
+    assert services.call(con, "node_stats")["entities"] > 0
+    try:
+        services.call(con, "nope")
+    except ValueError as exc:
+        assert "unknown tool" in str(exc) and "node_stats" in str(exc)
+    else:
+        raise AssertionError("unknown tool accepted")
+
+
+def test_one_dossier_builder_for_every_face(con):
+    """CLI and web must not assemble reports differently."""
+    from asili import report
+
+    seed.ingest(con)
+    html = report.dossier_for(con, "Sutherlandia frutescens")
+    assert html and "CYP3A4" in html and "@page" in html
+    assert report.dossier_for(con, "no such plant") is None
+
+
+def test_report_escapes_injected_markup(con):
+    """Plant names and notes reach the report from YAML a stranger may edit."""
+    from asili import report
+
+    run = store.add_run(con, "t")
+    store.add_entity(
+        con,
+        "plant",
+        "<script>alert(1)</script>",
+        {"verified": False, "part": ["leaves"]},
+    )
+    store.finish_run(con, run)
+    html = report.dossier_for(con, "<script>alert(1)</script>")
+    assert "<script>alert(1)</script>" not in html
+    assert "&lt;script&gt;" in html
+
+
+def test_shared_pathway_logic():
+    """P-gp counts against a CYP3A4 drug; an unrelated enzyme does not."""
+    f = services._shared_pathways
+    assert f(["CYP3A4", "P-GLYCOPROTEIN"], "CYP3A4") == ["CYP3A4", "P-GLYCOPROTEIN"]
+    assert f(["P-GLYCOPROTEIN"], "CYP3A4") == ["P-GLYCOPROTEIN"]
+    assert f(["P-GLYCOPROTEIN"], "CYP2D6") == []
+    assert f(["CYP2D6"], "CYP3A4") == []
+    assert f(["CYP3A4"], None) == [], "unknown drug must not imply a match"
+
+
+def test_sustainability_answer_carries_its_own_meaning(con):
+    """Regression: a live model read "destructive_bark" and advised roots.
+
+    A bare label let the model invent that roots are renewable. Every answer
+    now ships the vocabulary, so the mistake is contradicted in the same
+    payload the model reads.
+    """
+    seed.ingest(con)
+    out = services.sustainability(con, "Prunus africana")
+    assert out["concern"] == "destructive_bark"
+    assert "cultivation" in out["meaning"]
+    assert "roots" in out["destructive_parts"]
+    assert "roots" not in out["renewable_parts"]
+    assert "never" in out["warning"].lower()
+    # an unknown plant must not look like a clean bill of health by accident
+    unknown = services.sustainability(con, "Nonexistent plant")
+    assert unknown["destructive_parts"]
+
+
+def test_harvest_vocabulary_matches_the_deriver(con):
+    """The vocabulary and the classifier must never disagree."""
+    for part in services._HARVEST_VOCABULARY["destructive_parts"]:
+        assert seed.harvest_concern({"part": part}) != "none", part
+    for part in services._HARVEST_VOCABULARY["renewable_parts"]:
+        assert seed.harvest_concern({"part": part}) == "none", part
 
 
 if __name__ == "__main__":

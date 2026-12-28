@@ -8,11 +8,48 @@ MIT licensed. No copyright assignment, no CLA. Sign off your commits
 ```bash
 git clone <repo> && cd asili_biogen
 pip install -e .
-python tests/test_asili.py      # must pass before you open a PR
+python tests/test_asili.py            # must pass before you open a PR
+ruff check asili/ tests/ && ruff format asili/ tests/
 ```
 
 No pytest, no tox, no fixtures. When the tests outgrow asserts in `__main__`,
-we will add a framework — not before.
+we will add a framework — not before. Formatting is `ruff format`, so there is
+nothing to discuss in review about style.
+
+## What a test is for here
+
+Tests are not coverage theatre. Write one when a mistake would be **silent**
+— wrong numbers, a missing safety flag, a governance gate that stopped
+firing. Skip it for a one-line passthrough.
+
+Three kinds earn their place in this repo:
+
+| Kind | Example |
+|---|---|
+| **Arithmetic a human would trust blindly** | `test_dosing_arithmetic`, `test_dmso_blocker_refuses_a_meaningless_plate` |
+| **A rule that must hold everywhere** | `test_predictions_are_labelled_C`, `test_seed_loads_and_stays_unverified` |
+| **An architectural boundary** | `test_dispatch_lives_in_services_not_in_a_face` — it reads the source and fails if a face imports another face |
+
+**A regression test names the incident in its docstring.** Example: a live
+model read `"destructive_bark"` and advised harvesting roots instead, which
+this node classifies as destructive. The fix made the tool output carry its
+own vocabulary, and `test_sustainability_answer_carries_its_own_meaning`
+records why. Someone deleting that field a year from now will learn what it
+was for.
+
+## Docstrings
+
+Every public function has one, and it explains **why**, not what — the
+signature already says what. Current coverage is 100% of public API.
+
+- State the **ceiling** of anything approximate. `assay_plan` says what its
+  DMSO check is for; `derivatise` says it returns suggestions, not generated
+  structures. A reader must not have to run the code to learn its limits.
+- Mark deliberate simplifications with a `ponytail:` comment naming the
+  ceiling *and* the upgrade path, e.g. SQLite instead of Postgres, keyword
+  polarity inference instead of RDKit logP.
+- Write for someone who will maintain this after you have moved on, on
+  another continent. Boring and explicit beats clever.
 
 ## Where things go
 

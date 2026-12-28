@@ -163,21 +163,36 @@ async function go(species) {
 
 
 class Handler(BaseHTTPRequestHandler):
-    db = None                 # path; each request opens its own connection
+    """Serves the single-page UI, a JSON tool API, and printable reports.
+
+    Routes:
+        GET  /                 the page
+        GET  /api/tools        the catalogue, for debugging and clients
+        GET  /report/<species> a printable dossier
+        POST /api/call         {"tool": name, "args": {...}} -> JSON
+
+    Deliberately bound to 127.0.0.1 by serve(): this is a personal research
+    node, not a public service, and it has no authentication because it is
+    not meant to be reachable from anywhere else.
+    """
+
+    db = None  # path; each request opens its own connection
     server_version = "asili"
 
     # ponytail: a connection per request, not one shared with a lock. SQLite
     # objects cannot cross threads, opening one is microseconds, and WAL mode
     # makes concurrent readers free. A lock would serialise reads for nothing.
     def _con(self):
+        """Open a connection for this request. See the note above."""
         con = store.connect(self.db)
         store.init(con)
         return con
 
-    def log_message(self, *a):  # quiet by default
-        pass
+    def log_message(self, *a):
+        """Silence the default per-request logging to stderr."""
 
     def _send(self, body: bytes, ctype: str, code: int = 200):
+        """Write one complete response. Always sets Content-Length."""
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
@@ -185,54 +200,60 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        """Serve the page, the tool catalogue, or a printable report."""
         path = urlparse(self.path).path
         if path == "/":
             return self._send(PAGE.encode(), "text/html; charset=utf-8")
         if path == "/api/tools":
-            cat = {n: {"policy": p, "description": d}
-                   for n, (_, p, d) in services.CATALOGUE.items()}
+            cat = {
+                n: {"policy": p, "description": d}
+                for n, (_, p, d) in services.CATALOGUE.items()
+            }
             return self._send(json.dumps(cat).encode(), "application/json")
         if path.startswith("/report/"):
             con = self._con()
-            species = unquote(path[len("/report/"):])
-            plant = services.get_plant(con, species)
-            if not plant:
+            species = unquote(path[len("/report/") :])
+            html = report.dossier_for(con, species)
+            if html is None:
                 return self._send(b"not found", "text/plain", 404)
-            drugs = ["efavirenz", "rifampicin"] if plant.get("interaction_risk") else []
-            html = report.plant_report(
-                plant,
-                services.extraction_plan(con, plant["species"]),
-                [services.interaction_check(con, plant["species"], d)
-                 for d in drugs])
             return self._send(html.encode(), "text/html; charset=utf-8")
         self._send(b"not found", "text/plain", 404)
 
     def do_POST(self):
+        """Run one tool and return its result as JSON.
+
+        Errors become a 400 carrying the message, never a stack trace: the
+        caller is either a browser or a language model, and both do better
+        with a sentence than with a traceback.
+        """
         if urlparse(self.path).path != "/api/call":
             return self._send(b"not found", "text/plain", 404)
         n = int(self.headers.get("Content-Length") or 0)
         try:
             req = json.loads(self.rfile.read(n) or b"{}")
-            result = call_tool(self._con(), req.get("tool", ""),
-                               req.get("args") or {})
-        except Exception as exc:                      # surface, never swallow
-            return self._send(json.dumps({"error": str(exc)}).encode(),
-                              "application/json", 400)
-        return self._send(json.dumps(result, default=str).encode(),
-                          "application/json")
-
-
-def call_tool(con, name: str, args: dict):
-    """Single entry point used by the web API, the MCP server and the agent."""
-    if name not in services.CATALOGUE:
-        raise ValueError(f"unknown tool {name!r}; have: "
-                         f"{', '.join(sorted(services.CATALOGUE))}")
-    fn, _policy, _desc = services.CATALOGUE[name]
-    return fn(con, **args)
+            result = services.call(
+                self._con(), req.get("tool", ""), req.get("args") or {}
+            )
+        except Exception as exc:  # surface, never swallow
+            return self._send(
+                json.dumps({"error": str(exc)}).encode(), "application/json", 400
+            )
+        return self._send(json.dumps(result, default=str).encode(), "application/json")
 
 
 def serve(db=None, port: int = 8787, open_browser: bool = True) -> None:
-    store.init(store.connect(db))        # ensure the schema exists once
+    """Run the web interface until interrupted.
+
+    This is the entry point for non-technical users: one command, a browser
+    opens, and no further terminal use is required.
+
+    Args:
+        db: database path, or None for the default node.
+        port: localhost port.
+        open_browser: set False for headless use and tests.
+
+    """
+    store.init(store.connect(db))  # ensure the schema exists once
     Handler.db = db
     url = f"http://127.0.0.1:{port}"
     httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)

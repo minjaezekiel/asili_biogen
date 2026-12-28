@@ -18,7 +18,7 @@ import json
 import os
 import sqlite3
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from . import evidence
 
@@ -132,7 +132,11 @@ END;
 
 
 def default_path() -> Path:
-    """Where the node's database lives. Override with ASILI_DB."""
+    """Where this node's database lives.
+
+    Override with the ASILI_DB environment variable, which is how the tests
+    and the web server point at a scratch database.
+    """
     env = os.environ.get("ASILI_DB")
     if env:
         return Path(env).expanduser()
@@ -140,6 +144,16 @@ def default_path() -> Path:
 
 
 def connect(path: Path | str | None = None) -> sqlite3.Connection:
+    """Open a connection, creating the parent directory if needed.
+
+    Cheap -- microseconds. Open one per request or per thread rather than
+    sharing one, because SQLite objects cannot cross threads.
+
+    Args:
+        path: database file, or ":memory:" for a throwaway. None uses
+            default_path().
+
+    """
     p = Path(path) if path else default_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(p)
@@ -149,6 +163,12 @@ def connect(path: Path | str | None = None) -> sqlite3.Connection:
 
 
 def init(con: sqlite3.Connection) -> None:
+    """Create the schema if it is absent. Safe to call on every start.
+
+    Every statement in SCHEMA is CREATE ... IF NOT EXISTS, so this is
+    idempotent and doubles as the migration entry point. When the schema
+    changes, bump SCHEMA_VERSION and add the migration here.
+    """
     con.executescript(SCHEMA)
     con.execute(
         "INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?)",
@@ -159,7 +179,23 @@ def init(con: sqlite3.Connection) -> None:
 
 # --- writing -----------------------------------------------------------------
 
+
 def add_run(con, workflow: str, **kw) -> int:
+    """Open a provenance record and return its id.
+
+    Every assertion must point at a run. That is what makes a result
+    reproducible: the run pins the workflow version, the parameters, the input
+    hashes and the container digests that produced it.
+
+    Args:
+        con: an open connection.
+        workflow: what is being run, e.g. "seed.plants" or "W2.screen".
+        **kw: workflow_hash, params, inputs, image_digests, status.
+
+    Returns:
+        The new run id, to pass to add_assertion().
+
+    """
     cur = con.execute(
         "INSERT INTO run (workflow, workflow_hash, params, inputs, image_digests,"
         " status, started_at) VALUES (?,?,?,?,?,?, datetime('now'))",
@@ -176,6 +212,12 @@ def add_run(con, workflow: str, **kw) -> int:
 
 
 def finish_run(con, run_id: int, status: str = "ok") -> None:
+    """Mark a run finished. Use status="failed" when it did not succeed.
+
+    A failed run keeps whatever assertions it already wrote. That is
+    deliberate: a screen that dies at compound 900 of 1000 has still learned
+    900 things.
+    """
     con.execute(
         "UPDATE run SET status = ?, finished_at = datetime('now') WHERE id = ?",
         (status, run_id),
@@ -222,6 +264,21 @@ def add_assertion(
 
 
 def add_traditional_use(con, plant_entity: int, use_text: str, **kw) -> int:
+    """Record a traditional use, with its consent status.
+
+    consent_status is required and has no default. Traditional knowledge is
+    governed by the Nagoya Protocol and national access-and-benefit-sharing
+    law, so a record whose provenance is unknown must say "unknown" rather
+    than silently look like published literature. See docs/08-governance.md.
+
+    Args:
+        con: an open connection.
+        plant_entity: id of the plant this use belongs to.
+        use_text: the ailment or use, as recorded.
+        **kw: consent_status (required), source_kind, source_ref, community,
+            country, abs_agreement.
+
+    """
     cur = con.execute(
         "INSERT INTO traditional_use (plant_entity, use_text, source_kind,"
         " source_ref, community, country, consent_status, abs_agreement)"
@@ -242,6 +299,7 @@ def add_traditional_use(con, plant_entity: int, use_text: str, **kw) -> int:
 
 # --- reading -----------------------------------------------------------------
 
+
 def search(con, query: str, kind: str | None = None, limit: int = 20) -> list[dict]:
     """Full-text search over entities."""
     sql = (
@@ -258,16 +316,24 @@ def search(con, query: str, kind: str | None = None, limit: int = 20) -> list[di
 
 
 def entities(con, kind: str, limit: int = 1000) -> list[dict]:
-    """All entities of a kind, ordered by ref."""
+    """List every entity of one kind, ordered by name.
+
+    Use this rather than writing SQL in a caller: all SQL belongs in this
+    module, so that swapping SQLite for Postgres later touches one file.
+    """
     rows = con.execute(
-        "SELECT id, kind, ref, props FROM entity WHERE kind = ?"
-        " ORDER BY ref LIMIT ?",
+        "SELECT id, kind, ref, props FROM entity WHERE kind = ? ORDER BY ref LIMIT ?",
         (kind, limit),
     )
     return [_entity(r) for r in rows]
 
 
 def get_entity(con, kind: str, ref: str) -> dict | None:
+    """Fetch one entity by its exact kind and reference, or None.
+
+    This is an exact match. For fuzzy lookup use search(), or
+    services.get_plant() which falls back to search automatically.
+    """
     row = con.execute(
         "SELECT id, kind, ref, props FROM entity WHERE kind = ? AND ref = ?",
         (kind, ref),
@@ -276,6 +342,12 @@ def get_entity(con, kind: str, ref: str) -> dict | None:
 
 
 def assertions_about(con, entity_id: int) -> list[dict]:
+    """Every claim where this entity is the subject OR the object.
+
+    Both directions matter: "plant contains compound" is reached from either
+    end, and a caller asking about a compound wants to know which plants
+    carry it.
+    """
     rows = con.execute(
         "SELECT a.*, s.ref AS subject_ref, s.kind AS subject_kind,"
         " o.ref AS object_ref, o.kind AS object_kind, r.workflow"
@@ -323,6 +395,11 @@ def explain(con, assertion_id: int) -> dict | None:
 
 
 def stats(con) -> dict:
+    """Summarise what this node holds, broken down by kind and evidence tier.
+
+    The evidence breakdown is the useful half: it shows at a glance how much
+    of the node is experimental (E0-E4) versus predicted (C).
+    """
     out = {
         "entities": _scalar(con, "SELECT count(*) FROM entity"),
         "assertions": _scalar(con, "SELECT count(*) FROM assertion"),
@@ -346,10 +423,12 @@ def stats(con) -> dict:
 
 
 def _scalar(con, sql: str) -> int:
+    """Run a query that returns exactly one number."""
     return con.execute(sql).fetchone()[0]
 
 
 def _entity(row) -> dict:
+    """Convert a database row to a dict, decoding the JSON props column."""
     d = dict(row)
     d["props"] = json.loads(d.pop("props", "{}") or "{}")
     return d

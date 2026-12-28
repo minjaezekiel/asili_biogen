@@ -40,9 +40,16 @@ DEFAULT_TIMEOUT = 900
 
 
 def _post(url: str, payload: dict, timeout: int = DEFAULT_TIMEOUT) -> dict:
+    """POST JSON and parse the JSON reply.
+
+    Tests replace this function wholesale to drive the loop without a model,
+    which is why it is a module-level function rather than inlined.
+    """
     req = urllib.request.Request(
-        url, data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json"})
+        url,
+        data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json"},
+    )
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read())
 
@@ -56,12 +63,16 @@ def available(host: str = "http://localhost:11434") -> list[str]:
         return []
 
 
-def ask(con, question: str, model: str = "qwen3:8b",
-        host: str = "http://localhost:11434", max_rounds: int = 8,
-        verbose: bool = True, timeout: int = DEFAULT_TIMEOUT) -> dict:
+def ask(
+    con,
+    question: str,
+    model: str = "qwen3:8b",
+    host: str = "http://localhost:11434",
+    max_rounds: int = 8,
+    verbose: bool = True,
+    timeout: int = DEFAULT_TIMEOUT,
+) -> dict:
     """Run a question to completion. Returns the answer and the full trace."""
-    from .web import call_tool
-
     installed = available(host)
     if installed and model not in installed:
         raise RuntimeError(
@@ -69,21 +80,33 @@ def ask(con, question: str, model: str = "qwen3:8b",
             f"{', '.join(installed)}\n"
             f"Pull it with `ollama pull {model}`, or pass --model with one of "
             f"the above. Smaller models answer faster; the model must support "
-            f"tool calling.")
+            f"tool calling."
+        )
 
-    tools = [{"type": "function",
-              "function": {"name": t["name"], "description": t["description"],
-                           "parameters": t["inputSchema"]}}
-             for t in services.tool_schemas()]
-    messages = [{"role": "system", "content": SYSTEM},
-                {"role": "user", "content": question}]
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": t["name"],
+                "description": t["description"],
+                "parameters": t["inputSchema"],
+            },
+        }
+        for t in services.tool_schemas()
+    ]
+    messages = [
+        {"role": "system", "content": SYSTEM},
+        {"role": "user", "content": question},
+    ]
     trace: list[dict] = []
 
     for _ in range(max_rounds):
         try:
-            resp = _post(f"{host}/api/chat",
-                         {"model": model, "messages": messages,
-                          "tools": tools, "stream": False}, timeout=timeout)
+            resp = _post(
+                f"{host}/api/chat",
+                {"model": model, "messages": messages, "tools": tools, "stream": False},
+                timeout=timeout,
+            )
         except TimeoutError as exc:
             # socket timeouts are NOT wrapped in URLError on this path
             raise RuntimeError(
@@ -91,25 +114,32 @@ def ask(con, question: str, model: str = "qwen3:8b",
                 f"  - a large model loading cold can take several minutes; "
                 f"try again, or raise --timeout\n"
                 f"  - or use a smaller model: --model llama3.2:3b\n"
-                f"  - check it is loading: `ollama ps`") from exc
+                f"  - check it is loading: `ollama ps`"
+            ) from exc
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode(errors="replace")[:300]
             raise RuntimeError(
                 f"the model server rejected the request ({exc.code}): {detail}\n"
                 f"If it mentions tools, this model does not support tool "
-                f"calling. Try --model qwen3:8b or llama3.1:8b.") from exc
+                f"calling. Try --model qwen3:8b or llama3.1:8b."
+            ) from exc
         except (urllib.error.URLError, OSError) as exc:
             raise RuntimeError(
                 f"cannot reach a local model at {host}. Is Ollama running? "
                 f"Start it with `ollama serve` and pull a tool-capable model, "
-                f"e.g. `ollama pull qwen3:8b`. ({exc})") from exc
+                f"e.g. `ollama pull qwen3:8b`. ({exc})"
+            ) from exc
 
         msg = resp.get("message", {})
         messages.append(msg)
         calls = msg.get("tool_calls") or []
         if not calls:
-            return {"answer": msg.get("content", "").strip(), "trace": trace,
-                    "model": model, "rounds": len(trace)}
+            return {
+                "answer": msg.get("content", "").strip(),
+                "trace": trace,
+                "model": model,
+                "rounds": len(trace),
+            }
 
         for c in calls:
             fn = c.get("function", {})
@@ -117,15 +147,26 @@ def ask(con, question: str, model: str = "qwen3:8b",
             if isinstance(args, str):
                 args = json.loads(args or "{}")
             try:
-                result = call_tool(con, name, args)
+                result = services.call(con, name, args)
             except Exception as exc:
                 result = {"error": str(exc)}
             if verbose:
-                print(f"  -> {name}({', '.join(f'{k}={v!r}' for k, v in args.items())})")
+                print(
+                    f"  -> {name}({', '.join(f'{k}={v!r}' for k, v in args.items())})"
+                )
             trace.append({"tool": name, "args": args, "result": result})
-            messages.append({"role": "tool", "name": name,
-                             "content": json.dumps(result, default=str)[:8000]})
+            messages.append(
+                {
+                    "role": "tool",
+                    "name": name,
+                    "content": json.dumps(result, default=str)[:8000],
+                }
+            )
 
-    return {"answer": "Stopped: the model kept calling tools without "
-                      f"concluding after {max_rounds} rounds.",
-            "trace": trace, "model": model, "rounds": len(trace)}
+    return {
+        "answer": "Stopped: the model kept calling tools without "
+        f"concluding after {max_rounds} rounds.",
+        "trace": trace,
+        "model": model,
+        "rounds": len(trace),
+    }

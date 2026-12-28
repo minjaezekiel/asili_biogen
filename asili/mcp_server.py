@@ -1,5 +1,6 @@
-"""MCP server. Any MCP client -- Claude Desktop, Cursor, Cline, Zed -- can
-drive the whole node through it.
+"""MCP server: expose the whole node to any MCP client.
+
+Claude Desktop, Cursor, Cline and Zed can all drive it.
 
 Optional extra:  pip install "asili[mcp]"
 Run:             asili mcp
@@ -17,14 +18,23 @@ from . import services, store
 
 
 def run(db=None) -> None:
+    """Serve the node over MCP on stdio until the client disconnects.
+
+    Writes JSON-RPC to stdout, so nothing else in this process may print
+    there. Opens a connection per call because the stdio server is async and
+    SQLite objects cannot cross threads.
+
+    Args:
+        db: database path, or None for the default node.
+
+    """
     try:
         import mcp.types as types
         from mcp.server import Server
         from mcp.server.stdio import stdio_server
-    except ImportError as exc:                       # pragma: no cover
+    except ImportError as exc:  # pragma: no cover
         raise SystemExit(
-            'the MCP server needs an optional dependency:\n'
-            '    pip install "asili[mcp]"'
+            'the MCP server needs an optional dependency:\n    pip install "asili[mcp]"'
         ) from exc
 
     import asyncio
@@ -33,23 +43,32 @@ def run(db=None) -> None:
 
     @server.list_tools()
     async def list_tools():
+        """Advertise the catalogue, with schemas generated from signatures."""
         return [types.Tool(**t) for t in services.tool_schemas()]
 
     @server.call_tool()
     async def call_tool(name: str, arguments: dict):
-        from .web import call_tool as dispatch
-        con = store.connect(db)          # per call: stdio server is async
+        """Run one tool and return its JSON result as text content.
+
+        Errors are returned to the model as text rather than raised, so it can
+        read the message and correct its call.
+        """
+        con = store.connect(db)  # per call: stdio server is async
         store.init(con)
         try:
-            result = dispatch(con, name, arguments or {})
+            result = services.call(con, name, arguments or {})
         except Exception as exc:
             return [types.TextContent(type="text", text=f"error: {exc}")]
         finally:
             con.close()
-        return [types.TextContent(
-            type="text", text=json.dumps(result, indent=2, default=str))]
+        return [
+            types.TextContent(
+                type="text", text=json.dumps(result, indent=2, default=str)
+            )
+        ]
 
     async def main():
+        """Wire the server to stdio and run it."""
         async with stdio_server() as (r, w):
             await server.run(r, w, server.create_initialization_options())
 
