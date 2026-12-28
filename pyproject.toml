@@ -28,7 +28,10 @@ mcp = ["mcp>=1.2"]
 # A large binary wheel, so it stays optional -- the node runs without it and
 # says so in the output rather than failing.
 chem = ["rdkit>=2024.3"]
-all = ["mcp>=1.2", "rdkit>=2024.3"]
+# Docking. meeko declares neither gemmi nor rdkit reliably, so both are
+# pinned here rather than left to its metadata.
+dock = ["rdkit>=2024.3", "meeko>=0.6", "gemmi>=0.6"]
+all = ["mcp>=1.2", "rdkit>=2024.3", "meeko>=0.6", "gemmi>=0.6"]
 
 [project.urls]
 Homepage = "https://github.com/asili-biogen/asili"

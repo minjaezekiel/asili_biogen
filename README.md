@@ -39,6 +39,7 @@ read, search and reason over the data stays small enough to run anywhere.
 
 ```bash
 pip install "asili[chem]"   # RDKit: real logP, PAINS filtering, synthesis difficulty
+pip install "asili[dock]"   # the above plus ligand preparation for docking
 pip install "asili[mcp]"    # expose the node to Claude, Cursor, Cline, Zed
 pip install "asili[all]"
 ```
@@ -164,6 +165,12 @@ makes the rest credible. → [01-scope.md](docs/01-scope.md)
 | **Derivatives** | A compound + its defect | Scaffold-preserving medicinal-chemistry moves |
 | **Mass production** | A dose and a target price | Campaign tonnage, starting material, implied cost per kg |
 | **Structure analysis** | A SMILES string | logP, drug-likeness, **PAINS alerts**, synthetic difficulty *(needs `[chem]`)* |
+| **Receptors** | A UniProt accession or PDB id | A cached structure from AlphaFold DB or the PDB, with its confidence |
+| **Docking** | A receptor + a molecule | Ranked poses *(needs Docker, Apptainer, or native Vina)* |
+
+Run `asili ask "what can this node run?"` — `node_capability` reports which
+heavy tools are actually available here, so nothing promises what it cannot
+do.
 
 Plants are the richest starting point, not a restriction: `add_compound`
 registers any molecule — synthetic, semi-synthetic, or an approved medicine —

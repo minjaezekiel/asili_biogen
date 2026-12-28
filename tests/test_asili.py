@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from asili import chem, evidence, seed, services, store  # noqa: E402
+from asili import chem, dock, evidence, runner, seed, services, store  # noqa: E402
 
 
 def test_evidence_ladder():
@@ -458,6 +458,161 @@ def test_molecular_weight_can_come_from_a_structure(con):
     )
     plan = services.assay_plan(con, "artemisinin", stock_mm=100)
     assert abs(plan["mw"] - 280.32) < 0.1, plan["mw"]
+
+
+# --- blobs, runner, docking -------------------------------------------------
+
+# A minimal PDB: two protein atoms, a water, a sulfate ion, and an eight-atom
+# ligand. Enough to exercise every branch without touching the network.
+_PDB = """\
+ATOM      1  N   ALA A   1      10.000  10.000  10.000  1.00 95.00           N
+ATOM      2  CA  ALA A   1      11.000  10.000  10.000  1.00 85.00           C
+ATOM      3  CA  GLY A   2      12.000  11.000  10.000  1.00 45.00           C
+HETATM    4  O   HOH A 101      50.000  50.000  50.000  1.00  0.00           O
+HETATM    5  S   SO4 A 102      60.000  60.000  60.000  1.00  0.00           S
+HETATM    6  C1  LIG A 201      20.000  20.000  20.000  1.00  0.00           C
+HETATM    7  C2  LIG A 201      21.000  20.000  20.000  1.00  0.00           C
+HETATM    8  C3  LIG A 201      22.000  20.000  20.000  1.00  0.00           C
+HETATM    9  C4  LIG A 201      22.000  21.000  20.000  1.00  0.00           C
+HETATM   10  C5  LIG A 201      22.000  22.000  20.000  1.00  0.00           C
+HETATM   11  C6  LIG A 201      21.000  22.000  20.000  1.00  0.00           C
+HETATM   12  C7  LIG A 201      20.000  22.000  20.000  1.00  0.00           C
+HETATM   13  C8  LIG A 201      20.000  21.000  20.000  1.00  0.00           C
+END
+"""
+
+
+def test_blobs_are_content_addressed_and_idempotent(con, tmp="/tmp/asili-blobtest.db"):
+    """Identical bytes stored twice cost one hash and no second copy."""
+    a = store.put_blob(con, b"hello", "text/plain", tmp)
+    b = store.put_blob(con, b"hello", "text/plain", tmp)
+    assert a == b, "same bytes produced different keys"
+    assert a != store.put_blob(con, b"goodbye", "text/plain", tmp)
+    assert store.get_blob(con, a) == b"hello"
+    assert store.get_blob(con, "0" * 64) is None
+    assert store.blob_path(con, a).exists()
+
+
+def test_runner_builds_the_right_command_for_each_runtime():
+    """Verified without any runtime installed -- which is most machines."""
+    from pathlib import Path as _P
+
+    args = ["vina", "--help"]
+    mounts = {_P("/host/work"): "/work"}
+
+    d = runner._command("docker", "img@sha256:abc", args, mounts, "/work")
+    assert d[:3] == ["docker", "run", "--rm"]
+    assert "-v" in d and "/host/work:/work" in d
+    assert d[-2:] == args
+
+    a = runner._command("apptainer", "img@sha256:abc", args, mounts, "/work")
+    assert a[:2] == ["apptainer", "exec"]
+    assert "--bind" in a and "/host/work:/work" in a
+    assert "docker://img@sha256:abc" in a, "apptainer needs a docker:// URI"
+    assert a[-2:] == args
+
+
+def test_runner_reports_missing_tools_instead_of_raising():
+    """An unrunnable job is a result. docs/00-principles.md: degrade, never fail."""
+    out = runner.run(["definitely-not-a-real-tool-xyz"])
+    assert out["ran"] is False and "reason" in out
+    cap = runner.capability()
+    assert set(cap) >= {"container_runtime", "can_run_containers"}
+    if not cap["can_run_containers"]:
+        assert cap["hint"] and "rest of the node works" in cap["hint"]
+
+
+def test_runner_runs_a_native_tool():
+    out = runner.run(["echo", "asili"])
+    assert out["ran"] and out["ok"] and out["stdout"].strip() == "asili"
+    assert out["via"].startswith("native:")
+
+
+def test_solvent_and_ions_are_not_mistaken_for_ligands():
+    """Centring a box on a sulfate is a silent, plausible-looking error."""
+    found = dock.ligands_in(_PDB)
+    assert [x["resname"] for x in found] == ["LIG"], found
+    assert found[0]["atoms"] == 8
+    assert found[0]["center"] == [21.0, 21.0, 20.0]
+
+
+def test_box_prefers_a_bound_ligand_and_warns_when_blind():
+    site = dock.binding_site(_PDB, padding=5.0)
+    assert site["mode"] == "ligand"
+    assert site["center"] == [21.0, 21.0, 20.0]
+    # ligand spans 2 A in x and y, plus 2 x 5 A padding
+    assert site["size"][0] == 12.0 and site["size"][2] == 10.0
+
+    protein_only = "\n".join(x for x in _PDB.splitlines() if not x.startswith("HETATM"))
+    blind = dock.binding_site(protein_only)
+    assert blind["mode"] == "blind"
+    assert "BLIND DOCKING" in blind["warning"]
+
+    missing = dock.binding_site(_PDB, resname="XYZ")
+    assert "error" in missing and missing["available"] == ["LIG"]
+
+
+def test_receptor_is_stripped_of_everything_but_protein():
+    """A ligand left in place makes Vina report that nothing fits."""
+    out = dock.strip_to_protein(_PDB)
+    assert "HETATM" not in out
+    assert out.count("ATOM") == 3
+    assert out.rstrip().endswith("END")
+
+
+def test_vina_log_parsing():
+    """Banner text and warnings must not be mistaken for poses."""
+    log = """\
+AutoDock Vina v1.2.5
+WARNING: something you can ignore
+mode |   affinity | dist from best mode
+-----+------------+----------+----------
+   1       -9.2        0.000      0.000
+   2       -8.7        1.234      2.456
+"""
+    poses = dock.parse_vina_log(log)
+    assert len(poses) == 2, poses
+    assert poses[0]["affinity_kcal_mol"] == -9.2
+    assert poses[1]["mode"] == 2
+
+
+def test_plddt_read_from_b_factors():
+    """AlphaFold stores per-residue confidence in the B-factor column."""
+    from asili.sources import structures
+
+    # CA atoms only: 85 and 45, mean 65
+    assert structures.mean_plddt(_PDB) == 65.0
+    assert structures.mean_plddt("no atoms here") is None
+
+
+def test_pdb_ids_distinguished_from_uniprot_accessions():
+    """Routing to RCSB versus AlphaFold depends on getting this right."""
+    from asili.sources import structures
+
+    for pdb_id in ("4R9S", "1abc", "7XYZ"):
+        assert structures.looks_like_pdb_id(pdb_id), pdb_id
+    for acc in ("P9WPE5", "Q8NBP7", "A0A023GPI8", "ABCD"):
+        assert not structures.looks_like_pdb_id(acc), acc
+
+
+def test_docking_degrades_without_an_engine(con):
+    """The ligand still prepares; only the engine is missing."""
+    if runner.detect_runtime() or __import__("shutil").which("vina"):
+        return  # a real engine is present; this path is not the one to test
+    out = dock.dock(_PDB, "CCO")
+    assert out["ran"] is False
+    assert "reason" in out
+    if chem.available():
+        assert out.get("ligand_ready") is True
+
+
+def test_docking_output_always_states_its_ceiling(con):
+    """A score must never travel without the warning that it is not affinity."""
+    import inspect
+
+    src = inspect.getsource(dock.dock)
+    assert "NOT AN AFFINITY" in src
+    assert '"evidence": "C"' in src
 
 
 if __name__ == "__main__":

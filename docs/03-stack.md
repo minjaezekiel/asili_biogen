@@ -150,6 +150,26 @@ a real tax, and it is still much cheaper than maintaining a fork of nf-core.
 `ponytail:` the lazy move here is *not* the smaller dependency list — it is
 not writing the pipelines.
 
+### The container pattern — `asili/runner.py`
+
+Implemented, and the template for every heavy tool that follows. Nothing
+imports a scientific engine; it is **invoked**.
+
+Runtime order, and the reason for it:
+
+1. **A native binary on PATH.** University clusters install tools as modules,
+   and a researcher who already has `vina` should not have to install Docker
+   to use it.
+2. **Apptainer or Singularity.** What HPC centres actually permit, because
+   they need no root daemon.
+3. **Docker or Podman.** What a laptop has. Presence on PATH is not enough —
+   Docker is commonly installed with its daemon stopped, so the runner asks
+   the daemon and falls through if it does not answer.
+
+When none is available the job is not attempted: the caller gets
+`ran: False`, the reason, and what to install. A stack trace helps nobody,
+and the node is explicitly useful without any of this.
+
 ## Scientific tools we orchestrate and never reimplement
 
 Writing any of these yourself is the single easiest way to kill this project.

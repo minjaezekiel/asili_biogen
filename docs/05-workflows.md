@@ -68,7 +68,7 @@ library (10⁴ – 10⁸)
   → RDKit filters            drug-likeness, PAINS, aggregators, reactive groups
   → pharmacophore / 2D sim   cheap prefilter against known actives
   ── 10³ – 10⁵ ──
-  → QuickVina-W / Vina       fast docking
+  → QuickVina-W / Vina       fast docking   [IMPLEMENTED: asili/dock.py]
   ── 10³ ──
   → GNINA 1.3 CNN rescore    orthogonal scoring function
   → Boltz-2 affinity         orthogonal again (triage only — see below)
@@ -84,6 +84,22 @@ every compound keeps its row, at whatever depth it reached:
   depth=2 docked     P(hit) 3%   [1–8%]
   depth=3 rescored   P(hit) 12%  [5–22%]          full funnel
 ```
+
+**Implemented so far:** receptor fetch from AlphaFold DB or the PDB with
+caching and confidence (`get_structure`), docking-box selection
+(`binding_site`), ligand preparation, and Vina invocation through the
+container runner (`dock_compound`). Three honest limits are built into the
+output rather than left to a reader:
+
+- A box defined by a **bound ligand** is trustworthy — the crystallographer
+  showed you the site. With no ligand the box covers the whole protein, and
+  the result carries a `BLIND DOCKING` warning saying the scores are far less
+  reliable and the pocket should be found properly first.
+- Solvent, ions and crystallisation additives are excluded before choosing a
+  ligand to centre on. Centring a box on a sulfate because it was the first
+  HETATM is a silent, plausible-looking error.
+- Every docking result repeats that **a score is not an affinity**, and is
+  tagged evidence tier `C`.
 
 Decisions worth knowing:
 

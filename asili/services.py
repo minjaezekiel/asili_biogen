@@ -16,7 +16,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from . import chem, evidence, seed, store
+from . import chem, evidence, runner, seed, store
+from . import dock as _dock
 
 # --- the tool catalogue ------------------------------------------------------
 # name -> (function, policy, one-line description for an AI client)
@@ -765,6 +766,112 @@ def compare_compounds(con, smiles_a: str, smiles_b: str) -> dict:
     requirement instead of assuming it.
     """
     return chem.similarity(smiles_a, smiles_b)
+
+
+@tool(
+    "discover",
+    "Fetch a protein structure by UniProt accession (AlphaFold) or PDB id, "
+    "and cache it on this node.",
+)
+def get_structure(con, accession: str) -> dict:
+    """Fetch and cache a receptor structure.
+
+    Always looks in AlphaFold DB before anyone considers folding anything:
+    200 million structures are already predicted, and folding one that
+    exists is the commonest way to waste a GPU-week.
+
+    Predicted models carry mean_plddt. Report it with any score derived from
+    the structure -- below 70 the pocket geometry may not be real, and a
+    docking score computed in a bad pocket looks exactly like a good one.
+    """
+    from .sources import structures
+
+    return structures.fetch(con, accession)
+
+
+@tool(
+    "simulate",
+    "Dock a molecule into a protein structure and return ranked poses. Needs "
+    "a container runtime or native AutoDock Vina.",
+)
+def dock_compound(con, accession: str, smiles: str, exhaustiveness: int = 8) -> dict:
+    """Dock one ligand into a cached or freshly fetched receptor.
+
+    A DOCKING SCORE IS NOT AN AFFINITY. It ranks; it does not prove. See
+    docs/01-scope.md hard truth #1: scores correlate weakly with measured
+    binding, so this output triages a library and never concludes anything.
+    Every result is evidence tier C.
+
+    Returns `ran: False` with instructions when no docking engine is present,
+    rather than failing: the node is designed to be useful without one.
+    """
+    struct = structure_text(con, accession)
+    if "error" in struct:
+        return struct
+    out = _dock.dock(struct["pdb"], smiles, exhaustiveness=exhaustiveness)
+    out["receptor"] = accession
+    out["receptor_confidence"] = struct.get("mean_plddt")
+    if struct.get("kind") == "predicted":
+        out["receptor_caveat"] = struct.get("confidence_note")
+    return out
+
+
+@tool(
+    "analyse",
+    "Choose a docking box for a structure, and report whether a bound ligand "
+    "defined it or the search is blind.",
+)
+def binding_site(con, accession: str, resname: str = "") -> dict:
+    """Report where to dock, and how much to trust it.
+
+    A box defined by a bound ligand is trustworthy -- the crystallographer
+    has shown you the site. A blind box over the whole protein works and is
+    far less accurate, and says so.
+    """
+    struct = structure_text(con, accession)
+    if "error" in struct:
+        return struct
+    site = _dock.binding_site(struct["pdb"], resname or None)
+    site["ligands_present"] = _dock.ligands_in(struct["pdb"])[:5]
+    site["evidence"] = "C"
+    return site
+
+
+def structure_text(con, accession: str) -> dict:
+    """Fetch a structure and return its PDB text with its metadata.
+
+    Shared by every structure-consuming tool so none of them re-implements
+    the fetch-then-read-blob dance.
+    """
+    from .sources import structures
+
+    meta = structures.fetch(con, accession)
+    if "error" in meta:
+        return meta
+    data = store.get_blob(con, meta["sha256"])
+    if data is None:
+        return {
+            "error": f"structure {accession} is recorded but its file is "
+            f"missing from this node's blob store"
+        }
+    return {**meta, "pdb": data.decode()}
+
+
+@tool(
+    "discover",
+    "Report which heavy scientific tools this node can actually run.",
+)
+def node_capability(con) -> dict:
+    """What this machine can do, so a caller need not discover it by failing.
+
+    An agent should check this before promising a user a docking run.
+    """
+    return {
+        "chemistry": chem.available(),
+        "docking": runner.capability(),
+        "note": "Everything else works regardless. Missing capabilities "
+        "degrade features; they never break the node.",
+    }
 
 
 # --- DOSING: the arithmetic that gates every bench experiment ----------------

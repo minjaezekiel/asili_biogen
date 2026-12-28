@@ -297,6 +297,65 @@ def add_traditional_use(con, plant_entity: int, use_text: str, **kw) -> int:
     return cur.lastrowid
 
 
+def blob_dir(db_path: Path | str | None = None) -> Path:
+    """Directory holding content-addressed files, beside the database.
+
+    Large files -- structures, alignments, docking outputs -- do not belong in
+    SQLite. They live here, keyed by the SHA-256 of their own contents, which
+    makes a cache hit a hash comparison and makes `run.inputs` verifiable
+    rather than merely asserted.
+    """
+    base = Path(db_path) if db_path else default_path()
+    return base.parent / "blobs"
+
+
+def put_blob(
+    con,
+    data: bytes,
+    media_type: str = "application/octet-stream",
+    db_path: Path | str | None = None,
+) -> str:
+    """Store bytes by their own hash and return that hash.
+
+    Idempotent: storing identical bytes twice costs one hash and no second
+    copy. That is the whole point -- four workflows wanting the same
+    reference genome download it once.
+    """
+    import hashlib
+
+    digest = hashlib.sha256(data).hexdigest()
+    target = blob_dir(db_path) / digest[:2] / digest
+    if not target.exists():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    con.execute(
+        "INSERT OR IGNORE INTO blob (sha256, uri, bytes, media_type) VALUES (?,?,?,?)",
+        (digest, str(target), len(data), media_type),
+    )
+    return digest
+
+
+def get_blob(con, sha256: str) -> bytes | None:
+    """Read a stored file back by its hash, or None if the node lacks it."""
+    row = con.execute("SELECT uri FROM blob WHERE sha256 = ?", (sha256,)).fetchone()
+    if not row:
+        return None
+    path = Path(row["uri"])
+    return path.read_bytes() if path.exists() else None
+
+
+def blob_path(con, sha256: str) -> Path | None:
+    """Filesystem path of a stored file, for tools that need a real file.
+
+    Container runners cannot be handed bytes; they need something to mount.
+    """
+    row = con.execute("SELECT uri FROM blob WHERE sha256 = ?", (sha256,)).fetchone()
+    if not row:
+        return None
+    path = Path(row["uri"])
+    return path if path.exists() else None
+
+
 # --- reading -----------------------------------------------------------------
 
 
