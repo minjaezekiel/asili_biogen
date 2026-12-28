@@ -35,7 +35,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from asili import dock, runner, store  # noqa: E402
+from asili import dock, runner, screen, store  # noqa: E402
 from asili.sources import structures  # noqa: E402
 
 #: 4R9S is InhA from Mycobacterium tuberculosis, the enoyl-ACP reductase that
@@ -56,8 +56,26 @@ TRICLOSAN = "Oc1cc(Cl)ccc1Oc1ccc(Cl)cc1Cl"
 #: the receptor still has its ligand in it and the two are overlapping.
 AFFINITY_RANGE = (-12.0, -4.0)
 
+#: A screening probe set for InhA. Three literature binders and a handful
+#: of molecules with no business in a fatty-acid synthase pocket. Small on
+#: purpose: this checks that screening is wired correctly end to end, and it
+#: is NOT a benchmark -- see the note in screen_ranks_known_binders_first.
+SCREEN_ACTIVES = {
+    "triclosan": "Oc1cc(Cl)ccc1Oc1ccc(Cl)cc1Cl",
+    "hexachlorophene": "Oc1c(Cl)cc(Cl)c(Cl)c1Cc1c(O)c(Cl)cc(Cl)c1Cl",
+    "diclofenac": "OC(=O)Cc1ccccc1Nc1c(Cl)cccc1Cl",
+}
+SCREEN_DECOYS = {
+    "caffeine": "Cn1c(=O)c2c(ncn2C)n(C)c1=O",
+    "glycine": "NCC(=O)O",
+    "urea": "NC(=O)N",
+    "ethanol": "CCO",
+    "acetone": "CC(=O)C",
+}
+
 _failures: list[str] = []
 _skipped: list[str] = []
+_ran = 0
 
 
 def check(name, fn):
@@ -66,6 +84,8 @@ def check(name, fn):
     Collects failures instead of raising, so one broken case still lets the
     others report. A single assertion error would hide the rest.
     """
+    global _ran
+    _ran += 1
     print(f"-- {name}")
     started = time.monotonic()
     try:
@@ -199,6 +219,77 @@ def triclosan_docks_into_inha():
         return f"{best} kcal/mol, {len(poses)} poses, via {rt}"
 
 
+def screen_ranks_known_binders_first():
+    """A library screen must put the known binders near the top.
+
+    The weakest-looking assertion in this file and the most important one:
+    it is the only check that the *ranking*, not just a single number, is
+    produced correctly end to end -- one receptor conversion, many ligands,
+    failures recorded rather than dropped, results sorted best-first.
+
+    The threshold is deliberately loose (mean rank of the actives in the
+    better half). This set is far too small and too easy to be a benchmark,
+    and treating it as one would be the exact dishonesty asili.enrichment
+    exists to prevent: the decoys here are tiny molecules and the actives
+    are large chlorinated aromatics, so molecular weight alone separates
+    them at AUC ~0.88. Real enrichment numbers need a proper decoy set;
+    this only proves the machinery turns.
+    """
+    _require_containers()
+    with tempfile.TemporaryDirectory() as tmp:
+        db = Path(tmp) / "node.db"
+        con = store.connect(db)
+        store.init(con)
+        info = structures.fetch(con, INHA, db_path=db)
+        text = store.get_blob(con, info["sha256"]).decode()
+
+        ligands = list({**SCREEN_ACTIVES, **SCREEN_DECOYS}.items())
+        # An unparseable SMILES is included on purpose: a screen's whole
+        # value is that one bad input does not end the run.
+        ligands.append(("deliberately broken", "this-is-not-a-smiles"))
+
+        result = screen.screen(text, ligands, exhaustiveness=8)
+        if not result.get("ran"):
+            raise SkipTest(result.get("reason", "screen did not run"))
+
+        assert result["summary"]["n_scored"] == len(ligands) - 1, result["summary"]
+        assert result["summary"]["n_failed"] == 1, (
+            "the broken SMILES should have failed"
+        )
+        assert result["failures"][0]["name"] == "deliberately broken"
+
+        # Every molecule accounted for: nothing silently dropped.
+        seen = {r["name"] for r in result["results"]} | {
+            f["name"] for f in result["failures"]
+        }
+        assert seen == {name for name, _ in ligands}, "a ligand went missing"
+
+        scores = [r["affinity_kcal_mol"] for r in result["results"]]
+        assert scores == sorted(scores), f"results are not ranked best-first: {scores}"
+        assert all(r["rank"] == i for i, r in enumerate(result["results"], start=1))
+
+        ranks = [r["rank"] for r in result["results"] if r["name"] in SCREEN_ACTIVES]
+        assert len(ranks) == len(SCREEN_ACTIVES), "an active was lost"
+        mean_rank = sum(ranks) / len(ranks)
+        midpoint = len(result["results"]) / 2
+        assert mean_rank < midpoint, (
+            f"known binders averaged rank {mean_rank:.1f} of "
+            f"{len(result['results'])}; the ranking carries no signal at all"
+        )
+
+        # The caveats must survive into the output, every time.
+        assert result["evidence"] == "C"
+        assert "NOT AN AFFINITY" in result["ceiling"].upper()
+        assert "not calibrated" in result["rank_meaning"]
+
+        measured = screen.measure(result, SCREEN_ACTIVES)
+        assert measured["actives_lost_to_failures"] == []
+        return (
+            f"actives at ranks {ranks} of {len(result['results'])}, "
+            f"ROC-AUC {measured['roc_auc']}"
+        )
+
+
 def main():
     """Run every known-answer test and exit non-zero if any failed."""
     print("Known-answer tests -- network and containers required\n")
@@ -206,13 +297,14 @@ def main():
     check("binding site is the cofactor", box_lands_on_the_cofactor_not_a_salt)
     check("receptor stripping", receptor_is_stripped_before_docking)
     check("triclosan docks into InhA", triclosan_docks_into_inha)
+    check("screen ranks known binders first", screen_ranks_known_binders_first)
 
     for line in _skipped:
         print(f"skipped: {line}")
     for line in _failures:
         print(f"FAILED:  {line}")
     print(
-        f"\n{4 - len(_failures) - len(_skipped)} passed, "
+        f"\n{_ran - len(_failures) - len(_skipped)} passed, "
         f"{len(_skipped)} skipped, {len(_failures)} failed"
     )
     return 1 if _failures else 0

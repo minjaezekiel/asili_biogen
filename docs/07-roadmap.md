@@ -93,11 +93,19 @@ are neglected, under-competed, and have usable phenotypic screens.
 The first thing worth having on its own, independent of any AI: **a national
 mirror that works when the internet does not.**
 
-- Postgres + blob store + `compose.yaml`
+- **SQLite + content-addressed blob store** — shipped. Not Postgres: see
+  "What actually ships: SQLite first" in
+  [02-architecture.md](02-architecture.md). Postgres remains right for a
+  shared national node (T2) and is what `compose.yaml` will provide, but
+  requiring it up front would mean requiring Docker, and that contradicts
+  Phase 0's demo of a stranger running this in under thirty minutes.
 - Mirror modules for the Phase 0 pathogen's genomes, UniProt, AlphaFold DB
-  subset, ChEMBL, ANPDB/SANCDB
-- Full-text + sequence search (MMseqs2 index)
-- A web page with a search box
+  subset, ChEMBL, ANPDB/SANCDB — **structures done**
+  (`asili/sources/structures.py`, AlphaFold DB + RCSB, content-addressed and
+  cached); genome and compound mirrors not started
+- Full-text search — shipped, SQLite FTS5. **Sequence search (MMseqs2 index)
+  not started**, and it is the gap that blocks W1 and therefore Phase 2.
+- A web page with a search box — shipped (`asili/web.py`, stdlib only)
 
 > **Demo:** pull the plug on the internet. Search 10,000 pathogen genomes and
 > fetch a structure, at local-disk speed. This demo is why institutions sign

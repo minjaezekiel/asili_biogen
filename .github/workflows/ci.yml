@@ -29,6 +29,7 @@ jobs:
   test:
     name: ${{ matrix.os }} / py${{ matrix.python }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -36,6 +37,16 @@ jobs:
         # Oldest and newest supported. The versions in between fail in the
         # same ways as their neighbours and cost minutes to prove it.
         python: ["3.10", "3.13"]
+        exclude:
+          # macOS runners are scarce and queue for a long time: a second
+          # macOS job sat 15 minutes without being allocated and was
+          # cancelled with zero steps twice running, which reads as a
+          # failure and is not one. macOS and Linux differ from Windows in
+          # the same ways (path separators, line endings), so one macOS job
+          # is enough to catch what Linux cannot, and 3.10 is the one that
+          # matters -- the oldest supported.
+          - os: macos-latest
+            python: "3.13" 
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

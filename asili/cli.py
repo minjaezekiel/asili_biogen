@@ -11,7 +11,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import evidence, seed, store
+from . import evidence, seed, services, store
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -75,6 +75,21 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("mcp", help="run as an MCP server over stdio (for AI clients)")
     sub.add_parser("models", help="list local models available through Ollama")
     sub.add_parser("stats", help="what this node holds")
+    p = sub.add_parser("screen", help="dock a library of molecules against one target")
+    p.add_argument("accession", help="PDB id or UniProt accession for the receptor")
+    p.add_argument(
+        "ligands",
+        help="file of molecules: one per line, 'SMILES' or 'name<TAB>SMILES'. "
+        "Use - to read from standard input.",
+    )
+    p.add_argument("--exhaustiveness", type=int, default=8, help="Vina search effort")
+    p.add_argument(
+        "--actives",
+        help="optional file of known-active names, one per line. Given these, "
+        "the screen also reports ROC-AUC, enrichment and the decoy-bias check.",
+    )
+    p.add_argument("--csv", help="write the full ranking to this CSV file")
+
     sub.add_parser("sustainability", help="plants needing a non-harvest supply route")
     sub.add_parser("evidence", help="the evidence ladder")
 
@@ -124,6 +139,141 @@ def main(argv: list[str] | None = None) -> int:
 
     store.init(con)  # idempotent; keeps `asili load` usable on a fresh machine
     return _dispatch(args, con)
+
+
+def _read_ligands(path: str) -> list[tuple[str, str]]:
+    """Read a ligand file: one molecule per line, optionally name then SMILES.
+
+    Blank lines and lines starting with # are skipped, so a file can carry
+    comments recording where the library came from -- provenance that
+    matters when a result is questioned months later.
+
+    Args:
+        path: a file, or "-" for standard input.
+
+    Returns:
+        (name, smiles) pairs. Unnamed molecules are labelled by line number,
+        which keeps a 90-character SMILES out of report tables.
+
+    """
+    text = sys.stdin.read() if path == "-" else Path(path).read_text()
+    out = []
+    for n, line in enumerate(text.splitlines(), start=1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        # Tab first: a name very often contains a space, so splitting on
+        # space would turn "acetylsalicylic acid" into a name and a SMILES.
+        if "\t" in line:
+            name, _, smi = line.partition("\t")
+        elif " " in line:
+            name, _, smi = line.partition(" ")
+        else:
+            name, smi = f"line {n}", line
+        out.append((name.strip(), smi.strip()))
+    return out
+
+
+def _screen_cmd(con, args) -> int:
+    """Run `asili screen`: dock a library and print the whole ranking.
+
+    Prints every molecule, never a top-N. The scientist decides what to
+    cut; see docs/01-scope.md on never truncating the view.
+    """
+    from . import screen as _screen
+
+    try:
+        ligands = _read_ligands(args.ligands)
+    except OSError as exc:
+        print(f"cannot read {args.ligands}: {exc}")
+        return 1
+    if not ligands:
+        print(f"no molecules found in {args.ligands}")
+        return 1
+
+    print(f"screening {len(ligands)} molecules against {args.accession} ...")
+    print("One docking job per molecule. This is not quick.\n")
+
+    result = services.call(
+        con,
+        "screen_library",
+        {
+            "accession": args.accession,
+            "smiles": [smi for _, smi in ligands],
+            "names": [name for name, _ in ligands],
+            "exhaustiveness": args.exhaustiveness,
+        },
+    )
+    if not result.get("ran"):
+        print(f"could not screen: {result.get('reason') or result.get('error')}")
+        if result.get("note"):
+            print(result["note"])
+        return 1
+
+    sm = result["summary"]
+    print(f"scored {sm['n_scored']} of {sm['n_ligands']} in {sm['seconds']}s")
+    if sm["n_failed"]:
+        print(f"{sm['n_failed']} failed to dock, listed at the end")
+    print()
+
+    print(f"{'rank':>5}  {'kcal/mol':>9}  name")
+    for r in result["results"]:
+        print(f"{r['rank']:>5}  {r['affinity_kcal_mol']:>9}  {r['name']}")
+    for f in result.get("failures", []):
+        print(f"{'--':>5}  {'failed':>9}  {f['name']} ({f['reason'][:60]})")
+
+    print(f"\n{result['ceiling']}\n")
+
+    if args.csv:
+        import csv
+
+        with open(args.csv, "w", newline="") as fh:
+            w = csv.writer(fh)
+            w.writerow(["rank", "name", "smiles", "affinity_kcal_mol", "evidence"])
+            for r in result["results"]:
+                w.writerow(
+                    [r["rank"], r["name"], r["smiles"], r["affinity_kcal_mol"], "C"]
+                )
+            # Failures go in the same file on purpose. A CSV that silently
+            # holds only the molecules that worked is how a screen of 5,000
+            # gets reported as a screen of 5,000 when 800 never ran.
+            for f in result.get("failures", []):
+                w.writerow(["", f["name"], f["smiles"], "", f"failed: {f['reason']}"])
+        print(f"full ranking, failures included, written to {args.csv}")
+
+    if args.actives:
+        actives = [
+            ln.strip()
+            for ln in Path(args.actives).read_text().splitlines()
+            if ln.strip() and not ln.startswith("#")
+        ]
+        m = _screen.measure(result, actives)
+        print("\n--- enrichment ---")
+        print(m["reading"])
+        print(f"BEDROC(alpha=20): {m['bedroc_alpha20']}")
+        for label, ef in m["enrichment"].items():
+            print(
+                f"  {label}: {ef['enrichment_factor']}x of chance "
+                f"(ceiling {ef['ceiling']}x; "
+                f"{ef['n_actives_found']} of {ef['n_screened']} in the slice)"
+            )
+        if m.get("warning"):
+            print(f"\nWARNING: {m['warning']}")
+        if m.get("actives_not_in_screen"):
+            print(
+                f"\nNot found in the screen at all: "
+                f"{', '.join(m['actives_not_in_screen'])}. Check the names "
+                f"match the ligand file."
+            )
+        print(
+            "\nNo decoy-bias check was run here. Call the measure_enrichment "
+            "tool with molecular weights to get one: a benchmark number "
+            "without it is not trustworthy, because decoys separable by "
+            "weight alone produce good-looking scores for no good reason."
+        )
+        print(f"\n{m['ceiling']}")
+
+    return 0
 
 
 def _dispatch(args, con) -> int:
@@ -247,6 +397,9 @@ def _dispatch(args, con) -> int:
         print(f"  traditional uses {s['traditional_uses']}")
         print(f"  runs             {s['runs']}")
         return 0
+
+    if args.cmd == "screen":
+        return _screen_cmd(con, args)
 
     if args.cmd == "sustainability":
         rep = seed.sustainability_report(con)

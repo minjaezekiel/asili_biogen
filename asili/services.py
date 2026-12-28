@@ -18,6 +18,8 @@ from typing import Any
 
 from . import chem, evidence, runner, seed, store
 from . import dock as _dock
+from . import enrichment as _enrichment
+from . import screen as _screen
 
 # --- the tool catalogue ------------------------------------------------------
 # name -> (function, policy, one-line description for an AI client)
@@ -817,6 +819,103 @@ def dock_compound(con, accession: str, smiles: str, exhaustiveness: int = 8) -> 
 
 
 @tool(
+    "simulate",
+    "Dock a whole library against one structure and return the COMPLETE "
+    "ranking, every candidate with its score. Long-running. Needs a container "
+    "runtime or native AutoDock Vina.",
+)
+def screen_library(
+    con,
+    accession: str,
+    smiles: list[str],
+    names: list[str] = None,
+    exhaustiveness: int = 8,
+) -> dict:
+    """Screen many molecules against one receptor and keep every result.
+
+    The tool behind the platform's central claim: a scientist sees all the
+    candidates with an estimate on each, and chooses. It returns a result
+    for every molecule including the failures, in rank order, and never a
+    shortlist -- truncating the list would remove the scientist's ability
+    to disagree with the ranking (docs/01-scope.md).
+
+    The receptor is converted once for the whole library, so this is far
+    cheaper than calling dock_compound in a loop.
+
+    Every score is evidence tier C and `rank` is a position in this run,
+    not a probability of activity. Before trusting the order, measure it
+    with measure_enrichment on a set with known actives.
+
+    Args:
+        accession: a PDB id or UniProt accession for the receptor.
+        smiles: the molecules to dock.
+        names: optional labels, same order and length as smiles. Without
+            them results are labelled by position.
+        exhaustiveness: Vina's search effort per ligand.
+
+    """
+    struct = structure_text(con, accession)
+    if "error" in struct:
+        return struct
+    if not smiles:
+        return {"ran": False, "reason": "no molecules given"}
+    if names and len(names) != len(smiles):
+        return {
+            "ran": False,
+            "reason": f"{len(names)} names for {len(smiles)} molecules; "
+            f"they must correspond one to one",
+        }
+
+    ligands = list(zip(names, smiles, strict=True)) if names else list(smiles)
+    out = _screen.screen(struct["pdb"], ligands, exhaustiveness=exhaustiveness)
+    out["receptor"] = accession
+    out["receptor_confidence"] = struct.get("mean_plddt")
+    if struct.get("kind") == "predicted":
+        out["receptor_caveat"] = struct.get("confidence_note")
+    return out
+
+
+@tool(
+    "analyse",
+    "Measure whether a ranking beat chance: ROC-AUC, enrichment factors and "
+    "a decoy-bias check. The number that makes a screen believable.",
+)
+def measure_enrichment(
+    con,
+    scores: list[float],
+    labels: list[int],
+    properties: list[float] = None,
+) -> dict:
+    """Report whether a ranking would have found known actives faster than chance.
+
+    docs/07-roadmap.md Phase 3: a screening pipeline whose enrichment you
+    have never measured is a random number generator with a progress bar.
+    This is how that gets measured.
+
+    Always runs the decoy-bias check when a property is supplied, because a
+    benchmark whose decoys are separable by molecular weight alone can
+    produce a beautiful ROC-AUC while the model has learned nothing about
+    binding. Report that number beside the headline one.
+
+    Args:
+        scores: one score per compound, lower is better, as docking returns.
+        labels: 1 for a known active, 0 for a known inactive or decoy.
+        properties: optional single physicochemical property per compound
+            (molecular weight, logP) for the decoy-bias check.
+
+    """
+    try:
+        return _enrichment.report(scores, labels, properties=properties)
+    except ValueError as exc:
+        # A mismatched label vector is a caller error, not a node
+        # limitation, so say which rather than returning a bare failure.
+        return {
+            "error": str(exc),
+            "hint": "scores and labels must correspond one to one",
+        }
+
+
+@tool(
     "analyse",
     "Choose a docking box for a structure, and report whether a bound ligand "
     "defined it or the search is blind.",
@@ -1075,7 +1174,27 @@ def production_estimate(
 
 # --- schemas, shared by every AI face ---------------------------------------
 
-_JSON_TYPES = {str: "string", int: "integer", float: "number", bool: "boolean"}
+#: Python annotation -> JSON Schema type. Keyed by *name*, not by the type
+#: object, because this module uses `from __future__ import annotations`:
+#: every annotation arrives as the string "int", not the class int. Keying
+#: by the class silently matched nothing and typed all 19 tools' parameters
+#: as "string", so an MCP client was told to send a string where a list or
+#: an integer was required. inspect.signature(eval_str=True) resolves them
+#: properly; this map is the fallback for when it cannot.
+_JSON_TYPES = {
+    "str": "string",
+    "int": "integer",
+    "float": "number",
+    "bool": "boolean",
+    "list": "array",
+    "dict": "object",
+    str: "string",
+    int: "integer",
+    float: "number",
+    bool: "boolean",
+    list: "array",
+    dict: "object",
+}
 
 
 def call(con, name: str, args: dict | None = None):
@@ -1097,18 +1216,37 @@ def tool_schemas() -> list[dict]:
     never drift apart.
     """
     import inspect
+    import typing
 
     out = []
     for name, (fn, policy, desc) in sorted(CATALOGUE.items()):
         props, required = {}, []
-        for pname, p in inspect.signature(fn).parameters.items():
+        # eval_str resolves the lazy string annotations this module's
+        # `from __future__ import annotations` creates. It can raise on an
+        # annotation that does not resolve, so fall back to the unresolved
+        # signature and let the name-keyed map handle it.
+        try:
+            sig = inspect.signature(fn, eval_str=True)
+        except Exception:
+            sig = inspect.signature(fn)
+        for pname, p in sig.parameters.items():
             if pname == "con":
                 continue
             ann = p.annotation
-            jtype = _JSON_TYPES.get(ann, "string")
             if ann is inspect.Parameter.empty:
                 jtype = "string"
+            elif typing.get_origin(ann) is list:
+                jtype = "array"
+            else:
+                jtype = _JSON_TYPES.get(ann, "string")
             props[pname] = {"type": jtype}
+            # A bare "array" tells a client nothing about what goes in it,
+            # so read the element type off list[str] / list[int] when the
+            # annotation carries one.
+            if typing.get_origin(ann) is list:
+                args = typing.get_args(ann)
+                item = _JSON_TYPES.get(args[0], "string") if args else "string"
+                props[pname] = {"type": "array", "items": {"type": item}}
             if p.default is inspect.Parameter.empty:
                 required.append(pname)
         out.append(

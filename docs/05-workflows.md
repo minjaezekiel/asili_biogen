@@ -68,7 +68,7 @@ library (10⁴ – 10⁸)
   → RDKit filters            drug-likeness, PAINS, aggregators, reactive groups
   → pharmacophore / 2D sim   cheap prefilter against known actives
   ── 10³ – 10⁵ ──
-  → QuickVina-W / Vina       fast docking   [IMPLEMENTED: asili/dock.py]
+  → QuickVina-W / Vina       fast docking   [IMPLEMENTED: asili/screen.py]
   ── 10³ ──
   → GNINA 1.3 CNN rescore    orthogonal scoring function
   → Boltz-2 affinity         orthogonal again (triage only — see below)
@@ -527,3 +527,44 @@ These run in CI. **When a known-answer test regresses, the pipeline is broken
 and its results are not reportable** — regardless of how good the new numbers
 look. A discovery platform that cannot rediscover what is already known has no
 claim on what isn't.
+
+### What is implemented, and what the numbers currently mean
+
+`asili/enrichment.py` computes ROC-AUC, enrichment factors at any cut-off,
+BEDROC(α=20) and — importantly — a **decoy-bias check**. `screen.measure()`
+joins a completed screen to that machinery. Both are covered by the offline
+suite, so the metrics themselves are never the untested part.
+
+Three decisions in there are worth stating, because each one exists to stop
+a specific way of lying with a benchmark:
+
+- **Ties cannot be mistaken for skill.** A docking run that fails and
+  returns one identical score for every ligand once reported EF1% of 10.0,
+  the maximum, purely because an active happened to be first in the input
+  list. Actives tied at the cut-off are now counted as their expected
+  share, so an all-tied ranking reports exactly chance. Regression test:
+  `test_enrichment_factor_cannot_be_faked_by_input_order`.
+- **Every EF carries its ceiling.** If a set is 5% actives, the best
+  possible EF1% is 20. Quoting an EF of 12 without that is how a mediocre
+  result is made to sound good, so `ceiling` and `fraction_of_ceiling` ship
+  with every number.
+- **Actives lost to docking failures are reported, never dropped
+  silently.** A molecule RDKit could not parse is not a correctly rejected
+  inactive, and excluding it quietly inflates every metric below it.
+
+**The honest status of W2's own known-answer test.** The live suite
+(`tests/known_answers.py`) screens a small InhA probe set and checks that
+the three literature binders land in the better half of the ranking. It
+proves the machinery turns: one receptor conversion, many ligands, failures
+recorded rather than dropped, results ranked best-first. It is **not** a
+benchmark, and the code says so where a reader will see it. The decoys in
+it are small molecules and the actives are large chlorinated aromatics, so
+molecular weight alone separates them at AUC ≈ 0.88 — the decoy-bias check
+catches its own test set, which is the behaviour we want and a warning
+against quoting the ROC-AUC beside it.
+
+**So there is still no real enrichment figure for this platform.** Getting
+one needs a property-matched decoy set (DUD-E, DEKOIS or LIT-PCBA) for a
+target class that matters here, and that is the remaining work in Phase 3.
+Until it exists, the screen is a correctly wired pipeline whose selectivity
+is unmeasured, and the README says exactly that.

@@ -84,7 +84,7 @@ leaves your machine and there is no API key. `asili models` lists what you
 have installed. `asili mcp` exposes the same tools over MCP for any AI client;
 that path needs `pip install "asili[mcp]"`.
 
-Both faces call one catalogue of seventeen tools, so neither can do something the
+Both faces call one catalogue of nineteen tools, so neither can do something the
 other cannot.
 
 ### Everything else
@@ -92,6 +92,7 @@ other cannot.
 ```bash
 asili search Moringa --kind plant
 asili show "Prunus africana"       # harvest + CITES + consent + evidence tiers
+asili screen 4R9S library.txt      # dock a whole library, print every result
 asili sustainability               # which plants need a non-harvest supply route
 asili report "Sutherlandia frutescens"   # printable dossier -> PDF
 asili evidence                     # the ladder
@@ -185,6 +186,8 @@ makes the rest credible. → [01-scope.md](docs/01-scope.md)
 | **Structure analysis** | A SMILES string | logP, drug-likeness, **PAINS alerts**, synthetic difficulty *(needs `[chem]`)* |
 | **Receptors** | A UniProt accession or PDB id | A cached structure from AlphaFold DB or the PDB, with its confidence |
 | **Docking** | A receptor + a molecule | Ranked poses *(needs Docker, Apptainer, or native Vina)* |
+| **Library screening** | A receptor + many molecules | **Every** molecule ranked, failures included, never a shortlist *(needs a docking engine)* |
+| **Enrichment** | A ranking + known actives | ROC-AUC, enrichment factors with their ceilings, BEDROC, and a decoy-bias check |
 
 Run `asili ask "what can this node run?"` — `node_capability` reports which
 heavy tools are actually available here, so nothing promises what it cannot
@@ -207,6 +210,8 @@ line is a command you can run yourself.
 | Missing extras degrade, never crash | Without RDKit, the chemistry tools return `available: False` and an install hint instead of raising | `test` job |
 | Chemistry is real when RDKit is there | Aspirin's molecular weight, catechol caught by the PAINS filter | `extras` job |
 | Docking works end to end | InhA (`4R9S`) fetched live from RCSB, box auto-centred on the bound **NAD** cofactor, triclosan docked in a pinned container, 9 ranked poses, best **−7.4 kcal/mol**, returned at evidence tier **C** with its ceiling text attached | `known-answers` job |
+| Screening ranks, and loses nothing | A library screened against InhA: receptor converted once, every molecule accounted for, a deliberately broken SMILES recorded as a failure rather than dropped, results ranked best-first, literature binders in the better half | `known-answers` job |
+| The metrics are not the untested part | ROC-AUC exactly 1.0 / 0.0 / 0.5 on perfect, inverted and all-tied rankings; EF with its ceiling; a weight-separable decoy set correctly flagged | `test` job, offline |
 
 ```bash
 python3 tests/test_asili.py        # 41 checks, offline, under a second
@@ -217,11 +222,20 @@ The known-answer suite **skips rather than fails** when you have no container
 runtime, so a contributor on a locked-down laptop still gets a useful result.
 
 What this does *not* yet claim, stated plainly because the gap is the whole
-point: there are **no enrichment numbers yet** — no ROC-AUC, no EF1%. Until
-this platform has been run against a benchmark with known actives and
-decoys, it is a correctly wired pipeline, not a validated one. That work is
-Phase 3 in [07-roadmap.md](docs/07-roadmap.md), and the table above will say
-so when it is done.
+point. The machinery for measuring enrichment now exists and is tested, but
+**there is still no real enrichment figure for this platform.** The live
+suite screens a small InhA probe set and checks the known binders rank
+well; that proves the pipeline is wired correctly and nothing more. Its
+decoys are small molecules and its actives are large chlorinated aromatics,
+so molecular weight alone separates them at AUC ≈ 0.88 — our own decoy-bias
+check flags our own test set, which is the behaviour we want and a reason
+not to quote the ROC-AUC beside it.
+
+A real number needs a property-matched decoy set (DUD-E, DEKOIS, LIT-PCBA)
+for a target class that matters here. Until that is run, **the screen is a
+correctly wired pipeline whose selectivity is unmeasured.** That is Phase 3
+in [07-roadmap.md](docs/07-roadmap.md), and this section will carry the
+figure when it exists rather than a promise that it will.
 
 ## Read in this order
 

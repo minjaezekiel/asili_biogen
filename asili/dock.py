@@ -269,6 +269,16 @@ def prepare_ligand(smiles: str, seed: int = 42) -> dict:
             "reason": 'ligand preparation needs: pip install "asili[dock]"',
         }
 
+    # chem.py silences RDKit at import, but importing meeko turns its
+    # logger back on, so a bad SMILES in a screen printed five lines of
+    # RDKit stack noise ahead of our own one-line reason. Most users of
+    # this tool are not programmers; they should see the reason, not the
+    # library's internals. Silenced here, after the meeko import, which is
+    # the only place that is reliably too late to be undone.
+    from rdkit import RDLogger
+
+    RDLogger.DisableLog("rdApp.*")
+
     mol = _Chem.MolFromSmiles(smiles)
     if mol is None:
         return {"ok": False, "reason": f"not a valid SMILES: {smiles!r}"}
@@ -311,6 +321,118 @@ def parse_vina_log(text: str) -> list[dict]:
     return poses
 
 
+def prepare_receptor(receptor_pdb: str, work: Path) -> dict:
+    """Convert a PDB receptor to the PDBQT that Vina requires, once.
+
+    Split out of dock() so a screen of many ligands against one receptor
+    pays for this conversion a single time instead of once per ligand.
+    With a few thousand ligands that is the difference between a usable
+    run and an afternoon spent launching Open Babel containers.
+
+    Writes `receptor.pdb` and `receptor.pdbqt` into *work*, which must
+    already exist and will be mounted into the container as /work.
+
+    Args:
+        receptor_pdb: the receptor as PDB text. Stripped to protein here,
+            so callers must not strip it first.
+        work: a directory to write into and mount.
+
+    Returns:
+        `{"ok": True}`, or `ok: False` with the reason and the runner's
+        capability report when there is nothing to run containers with.
+
+    """
+    (work / "receptor.pdb").write_text(strip_to_protein(receptor_pdb))
+    conv = runner.run(
+        [
+            "obabel",
+            "-ipdb",
+            "/work/receptor.pdb",
+            "-opdbqt",
+            "-O",
+            "/work/receptor.pdbqt",
+            "-xr",
+        ],
+        image=OBABEL_IMAGE,
+        mounts={work: "/work"},
+        timeout=600,
+    )
+    if not conv.get("ran"):
+        return {
+            "ok": False,
+            "reason": conv["reason"],
+            "capability": conv.get("capability"),
+        }
+    if not conv.get("ok"):
+        return {
+            "ok": False,
+            "reason": "Open Babel could not convert the receptor",
+            "stderr": conv.get("stderr", "")[-1500:],
+        }
+    return {"ok": True}
+
+
+def run_vina(
+    work: Path,
+    box: dict,
+    exhaustiveness: int = 8,
+    num_modes: int = 9,
+    timeout: int = 1800,
+) -> dict:
+    """Run Vina on a receptor and ligand already prepared in *work*.
+
+    Expects `receptor.pdbqt` and `ligand.pdbqt` to exist in *work*. The
+    seed is fixed so a rerun of the same inputs gives the same poses;
+    without it two identical screens would disagree and neither could be
+    called reproducible.
+
+    Args:
+        work: directory holding the prepared inputs, mounted as /work.
+        box: from binding_site().
+        exhaustiveness: Vina's search effort. Raise it for a blind box.
+        num_modes: how many poses to return.
+        timeout: seconds before the job is killed.
+
+    Returns:
+        The runner's result dict, unmodified -- callers decide how to
+        present a failure, because a single dock and a screen of ten
+        thousand report it very differently.
+
+    """
+    return runner.run(
+        [
+            "vina",
+            "--receptor",
+            "/work/receptor.pdbqt",
+            "--ligand",
+            "/work/ligand.pdbqt",
+            "--center_x",
+            str(box["center"][0]),
+            "--center_y",
+            str(box["center"][1]),
+            "--center_z",
+            str(box["center"][2]),
+            "--size_x",
+            str(box["size"][0]),
+            "--size_y",
+            str(box["size"][1]),
+            "--size_z",
+            str(box["size"][2]),
+            "--exhaustiveness",
+            str(exhaustiveness),
+            "--num_modes",
+            str(num_modes),
+            "--out",
+            "/work/out.pdbqt",
+            "--seed",
+            "42",
+        ],
+        image=VINA_IMAGE,
+        mounts={work: "/work"},
+        timeout=timeout,
+    )
+
+
 def dock(
     receptor_pdb: str,
     smiles: str,
@@ -345,25 +467,13 @@ def dock(
 
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        (work / "receptor.pdb").write_text(strip_to_protein(receptor_pdb))
         (work / "ligand.pdbqt").write_text(ligand["pdbqt"])
 
         # Vina needs a PDBQT receptor; Open Babel does the conversion.
-        conv = runner.run(
-            [
-                "obabel",
-                "-ipdb",
-                "/work/receptor.pdb",
-                "-opdbqt",
-                "-O",
-                "/work/receptor.pdbqt",
-                "-xr",
-            ],
-            image=OBABEL_IMAGE,
-            mounts={work: "/work"},
-            timeout=600,
-        )
-        if not conv.get("ran"):
+        # Shared with screen.screen(), which does this once for the whole
+        # library instead of once per ligand.
+        conv = prepare_receptor(receptor_pdb, work)
+        if not conv["ok"]:
             return {
                 "ran": False,
                 "reason": conv["reason"],
@@ -375,38 +485,7 @@ def dock(
                 "a container runtime or native binaries.",
             }
 
-        result = runner.run(
-            [
-                "vina",
-                "--receptor",
-                "/work/receptor.pdbqt",
-                "--ligand",
-                "/work/ligand.pdbqt",
-                "--center_x",
-                str(box["center"][0]),
-                "--center_y",
-                str(box["center"][1]),
-                "--center_z",
-                str(box["center"][2]),
-                "--size_x",
-                str(box["size"][0]),
-                "--size_y",
-                str(box["size"][1]),
-                "--size_z",
-                str(box["size"][2]),
-                "--exhaustiveness",
-                str(exhaustiveness),
-                "--num_modes",
-                str(num_modes),
-                "--out",
-                "/work/out.pdbqt",
-                "--seed",
-                "42",
-            ],
-            image=VINA_IMAGE,
-            mounts={work: "/work"},
-            timeout=timeout,
-        )
+        result = run_vina(work, box, exhaustiveness, num_modes, timeout)
 
         if not result.get("ran"):
             return {

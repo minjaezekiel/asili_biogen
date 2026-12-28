@@ -633,6 +633,208 @@ def test_docking_output_always_states_its_ceiling(con):
     assert '"evidence": "C"' in src
 
 
+def test_roc_auc_on_rankings_with_known_answers():
+    """Perfect, inverted and tied rankings must give 1.0, 0.0 and exactly 0.5."""
+    from asili import enrichment
+
+    labels = [1] * 10 + [0] * 90
+    assert enrichment.roc_auc(list(range(100)), labels) == 1.0
+    assert enrichment.roc_auc(list(range(100)), [0] * 90 + [1] * 10) == 0.0
+
+    # Ties must give exactly chance, whatever order the list arrived in.
+    # Without average ranks this lands somewhere else entirely and looks
+    # like signal from a scoring function that separated nothing.
+    assert enrichment.roc_auc([5.0] * 100, labels) == 0.5
+    assert enrichment.roc_auc([5.0] * 100, [1, 0] * 50) == 0.5
+
+    # Hand-checkable: actives at ranks 1 and 3 of four. Of the four
+    # active/inactive pairs, three have the active scoring better.
+    assert enrichment.roc_auc([1, 2, 3, 4], [1, 0, 1, 0]) == 0.75
+
+
+def test_enrichment_factor_cannot_be_faked_by_input_order():
+    """Regression: an all-tied screen once reported a perfect EF1%.
+
+    A docking run that failed and returned one identical score for every
+    ligand scored EF1% = 10.0 -- the maximum -- purely because an active
+    happened to be first in the input. Ties at the cut-off are now counted
+    as their expected share, so the honest answer, chance, comes back.
+    """
+    from asili import enrichment
+
+    labels = [1] * 10 + [0] * 90
+    tied = enrichment.enrichment_factor([0.0] * 100, labels, 0.01)
+    assert tied["enrichment_factor"] == 1.0, tied
+    assert tied["tied_at_cutoff"] == 100
+
+    perfect = enrichment.enrichment_factor(list(range(100)), labels, 0.01)
+    assert perfect["enrichment_factor"] == 10.0
+    # The ceiling must travel with the number: EF 10 here is perfect, and
+    # quoting it without that is how a mediocre result sounds good.
+    assert perfect["ceiling"] == 10.0
+    assert perfect["fraction_of_ceiling"] == 1.0
+
+    worst = enrichment.enrichment_factor(list(range(100)), [0] * 90 + [1] * 10, 0.01)
+    assert worst["enrichment_factor"] == 0.0
+
+
+def test_decoy_bias_catches_a_benchmark_that_proves_nothing():
+    """A set separable by molecular weight alone must be flagged, not scored."""
+    from asili import enrichment
+
+    labels = [1] * 10 + [0] * 90
+    heavy_actives = [400 + i for i in range(10)] + [250 + i * 0.1 for i in range(90)]
+    bias = enrichment.decoy_bias(heavy_actives, labels)
+    assert bias["confounded"], bias
+    assert bias["property_auc"] > 0.9
+    assert "SEPARABLE" in bias["verdict"]
+
+    flat = enrichment.decoy_bias([300.0] * 100, labels)
+    assert not flat["confounded"]
+    assert flat["property_auc"] == 0.5
+
+
+def test_enrichment_refuses_meaningless_input():
+    """Unlike a missing dependency, a bad label vector is a programming error."""
+    from asili import enrichment
+
+    for bad in (
+        ([1, 2, 3], [1, 0]),  # length mismatch
+        ([], []),  # empty
+        ([1, 2], [0, 0]),  # no actives to enrich for
+        ([1, 2], [1, 1]),  # nothing to rank against
+        ([1, 2], [1, 2]),  # labels that are not 0/1
+    ):
+        try:
+            enrichment.roc_auc(*bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"should have raised on {bad}")
+
+
+def test_report_carries_its_ceiling_and_a_plain_reading():
+    """A benchmark number must never travel without its qualification."""
+    from asili import enrichment
+
+    labels = [1] * 10 + [0] * 90
+    out = enrichment.report(list(range(100)), labels)
+    assert out["evidence"] == "C"
+    assert "tier C" in out["ceiling"]
+    assert "ROC-AUC 1.000" in out["reading"]
+
+    chance = enrichment.report([5.0] * 100, labels)
+    assert "chance" in chance["reading"].lower()
+
+
+def test_screen_returns_every_ligand_not_a_shortlist(con):
+    """Never truncate the view -- the one rule from docs/01-scope.md."""
+    import inspect
+
+    from asili import screen
+
+    src = inspect.getsource(screen.screen)
+    # The ranking must be built from all results, with no slice of the list
+    # anywhere in the function. A [:20] here would quietly remove the
+    # scientist's ability to disagree with the ranking.
+    assert "[:2" not in src and "[:1" not in src, "screen() must not truncate"
+    assert "results.sort" in src
+
+
+def test_screen_degrades_without_a_docking_engine(monkeypatched=None):
+    """No container runtime is an ordinary outcome, not an exception."""
+    from asili import dock, screen
+
+    original = dock.prepare_receptor
+    dock.prepare_receptor = lambda pdb, work: {
+        "ok": False,
+        "reason": "no container runtime",
+        "capability": {"can_run_containers": False},
+    }
+    try:
+        out = screen.screen(
+            "ATOM      1  N   ALA A   1       0.0   0.0   0.0",
+            ["CCO"],
+            box={"center": [0, 0, 0], "size": [20, 20, 20]},
+        )
+    finally:
+        dock.prepare_receptor = original
+
+    assert out["ran"] is False
+    assert "runtime" in out["reason"]
+    assert out["n_ligands"] == 1
+    assert "Nothing was docked" in out["note"]
+
+
+def test_measure_reports_actives_lost_to_failures():
+    """Losing an active to a crash inflates every metric below it."""
+    from asili import screen
+
+    fake = {
+        "ran": True,
+        "results": [
+            {"name": "act1", "affinity_kcal_mol": -9.0},
+            {"name": "dec1", "affinity_kcal_mol": -5.0},
+            {"name": "dec2", "affinity_kcal_mol": -4.0},
+        ],
+        "failures": [{"name": "act2", "reason": "unparseable SMILES"}],
+    }
+    out = screen.measure(fake, ["act1", "act2"])
+    assert out["actives_lost_to_failures"] == ["act2"]
+    assert "flatters the method" in out["warning"]
+    # The surviving active ranks first, so the measured AUC is perfect --
+    # which is exactly why the warning has to be there.
+    assert out["roc_auc"] == 1.0
+
+
+def test_tool_schemas_report_real_types_not_everything_as_string():
+    """Regression: every parameter of all 19 tools was advertised as a string.
+
+    `asili/services.py` uses `from __future__ import annotations`, so an
+    annotation arrives as the string "int", never the class int. The type
+    map was keyed by the class, matched nothing, and fell through to
+    "string" for every parameter of every tool. An MCP client reading that
+    schema would be told to send a string where a list or an integer was
+    required, and the only symptom is a model that keeps calling the tool
+    wrongly for reasons nobody can see.
+    """
+    from asili import services
+
+    schemas = {
+        s["name"]: s["inputSchema"]["properties"] for s in services.tool_schemas()
+    }
+
+    assert schemas["dock_compound"]["exhaustiveness"]["type"] == "integer"
+    assert schemas["find"]["limit"]["type"] == "integer"
+    assert schemas["find"]["query"]["type"] == "string"
+
+    # Lists must say what they hold; a bare "array" tells a client nothing.
+    smiles = schemas["screen_library"]["smiles"]
+    assert smiles["type"] == "array" and smiles["items"]["type"] == "string"
+    scores = schemas["measure_enrichment"]["scores"]
+    assert scores["type"] == "array" and scores["items"]["type"] == "number"
+    labels = schemas["measure_enrichment"]["labels"]
+    assert labels["type"] == "array" and labels["items"]["type"] == "integer"
+
+    # The broad version of the same check: if a tool takes an int or a list,
+    # it must not be described as a string, whichever tool it is.
+    import inspect
+
+    for name, (fn, _policy, _desc) in services.CATALOGUE.items():
+        hints = inspect.signature(fn, eval_str=True).parameters
+        for pname, param in hints.items():
+            if pname == "con" or param.annotation is inspect.Parameter.empty:
+                continue
+            declared = schemas[name][pname]["type"]
+            if param.annotation is int:
+                assert declared == "integer", (
+                    f"{name}.{pname} is int, schema says {declared}"
+                )
+            elif getattr(param.annotation, "__origin__", None) is list:
+                assert declared == "array", (
+                    f"{name}.{pname} is a list, schema says {declared}"
+                )
+
+
 if __name__ == "__main__":
     passed = 0
     for name, fn in sorted(globals().items()):
