@@ -1,0 +1,33 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "asili"
+version = "0.1.0"
+description = "Open drug-discovery infrastructure for African pathogens and medicinal plants"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+keywords = ["bioinformatics", "drug-discovery", "ethnobotany", "africa", "natural-products"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Science/Research",
+  "Topic :: Scientific/Engineering :: Bio-Informatics",
+  "License :: OSI Approved :: MIT License",
+]
+# ponytail: one dependency. The seed data is YAML because ethnobotanists review
+# it by pull request, and JSON is hostile to that. Everything else is stdlib.
+dependencies = ["PyYAML>=6.0"]
+
+[project.urls]
+Homepage = "https://github.com/asili-biogen/asili"
+
+[project.scripts]
+asili = "asili.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["asili"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"data/seed" = "asili/_seed"

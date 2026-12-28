@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+*.db
+*.db-wal
+*.db-shm
+.asili/
+work/
+.nextflow*
+.snakemake/
+.DS_Store
+.pytest_cache/

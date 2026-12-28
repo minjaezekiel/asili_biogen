@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+title: "Asili Biogen"
+message: "If you use this software, please cite it."
+type: software
+abstract: >-
+  Open drug-discovery infrastructure for African pathogens and medicinal
+  plants: offline-first data nodes, reproducible pipelines, an evidence ladder
+  that keeps predictions labelled as predictions, and an MCP server so an AI
+  agent can run a discovery campaign under human governance.
+authors:
+  - name: "Asili Biogen contributors"
+license: MIT
+repository-code: "https://github.com/asili-biogen/asili"
+keywords:
+  - bioinformatics
+  - drug discovery
+  - ethnobotany
+  - natural products
+  - Africa

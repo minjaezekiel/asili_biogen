@@ -1,0 +1,355 @@
+"""Storage. SQLite by default so that `pip install asili` is the whole install.
+
+ponytail: SQLite, not Postgres. The design in docs/02-architecture.md specifies
+Postgres for a shared node, and that is still right there -- but a Postgres
+requirement means Docker, which means the platform does not install on a laptop
+in Kisangani or on Windows without admin rights. SQLite ships inside Python,
+does recursive CTEs, JSON and full-text search (FTS5), and handles the
+single-institution scale this will run at for years.
+
+Known ceiling: one writer at a time, no pgvector. Upgrade path is a Postgres
+backend behind this same module's functions, when a node actually has
+concurrent writers or needs vector search -- not before.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+from pathlib import Path
+from typing import Any, Iterable
+
+from . import evidence
+
+SCHEMA_VERSION = 1
+
+SCHEMA = """
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+
+-- A thing: genome, protein, compound, plant, phage, guide RNA.
+CREATE TABLE IF NOT EXISTS entity (
+    id      INTEGER PRIMARY KEY,
+    kind    TEXT NOT NULL,
+    ref     TEXT NOT NULL,          -- canonical external id
+    props   TEXT NOT NULL DEFAULT '{}',
+    UNIQUE (kind, ref)
+);
+CREATE INDEX IF NOT EXISTS entity_kind ON entity (kind);
+
+-- One execution of one workflow. The provenance record.
+CREATE TABLE IF NOT EXISTS run (
+    id            INTEGER PRIMARY KEY,
+    workflow      TEXT NOT NULL,
+    workflow_hash TEXT NOT NULL DEFAULT 'unversioned',
+    params        TEXT NOT NULL DEFAULT '{}',
+    inputs        TEXT NOT NULL DEFAULT '{}',   -- {name: sha256}
+    image_digests TEXT NOT NULL DEFAULT '{}',
+    status        TEXT NOT NULL DEFAULT 'queued',
+    started_at    TEXT,
+    finished_at   TEXT,
+    CHECK (status IN ('queued','running','ok','failed'))
+);
+CREATE INDEX IF NOT EXISTS run_status ON run (status);
+
+-- A claim about one or two entities, produced by a run.
+CREATE TABLE IF NOT EXISTS assertion (
+    id         INTEGER PRIMARY KEY,
+    subject    INTEGER NOT NULL REFERENCES entity(id),
+    predicate  TEXT NOT NULL,
+    object     INTEGER REFERENCES entity(id),
+    value      REAL,
+    unit       TEXT,
+    confidence REAL,
+    evidence   TEXT NOT NULL,
+    run_id     INTEGER NOT NULL REFERENCES run(id),
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    CHECK (evidence IN ('E0','E1','E2','E3','E4','C'))
+);
+CREATE INDEX IF NOT EXISTS assertion_subject ON assertion (subject, predicate);
+CREATE INDEX IF NOT EXISTS assertion_object ON assertion (object, predicate);
+
+-- Big files live outside the database, addressed by content.
+CREATE TABLE IF NOT EXISTS blob (
+    sha256     TEXT PRIMARY KEY,
+    uri        TEXT NOT NULL,
+    bytes      INTEGER,
+    media_type TEXT
+);
+
+-- Traditional knowledge. consent_status is NOT NULL on purpose: see
+-- docs/08-governance.md. A record may be stored and displayed but never used
+-- in a commercial-intent workflow without an ABS agreement.
+CREATE TABLE IF NOT EXISTS traditional_use (
+    id             INTEGER PRIMARY KEY,
+    plant_entity   INTEGER NOT NULL REFERENCES entity(id),
+    use_text       TEXT NOT NULL,
+    source_kind    TEXT NOT NULL,
+    source_ref     TEXT NOT NULL,
+    community      TEXT,
+    country        TEXT,
+    consent_status TEXT NOT NULL,
+    abs_agreement  TEXT,
+    CHECK (source_kind IN ('published','community','pharmacopoeia')),
+    CHECK (consent_status IN ('pic_obtained','published_literature','unknown'))
+);
+
+-- What a human actually chose to put on a plate, and why. This is what makes
+-- "does the model beat intuition?" an answerable question.
+CREATE TABLE IF NOT EXISTS selection (
+    id         INTEGER PRIMARY KEY,
+    campaign   TEXT NOT NULL,
+    entity_id  INTEGER NOT NULL REFERENCES entity(id),
+    mode       TEXT NOT NULL,
+    rank_shown INTEGER,
+    p_hit      REAL,            -- frozen at selection time, never recalculated
+    chosen_by  TEXT NOT NULL,
+    note       TEXT,
+    chosen_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    CHECK (mode IN ('model','human','traditional','explore','random'))
+);
+
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+-- Full-text search over entities, kept in step by triggers.
+CREATE VIRTUAL TABLE IF NOT EXISTS entity_fts USING fts5 (
+    ref, props, content='entity', content_rowid='id'
+);
+CREATE TRIGGER IF NOT EXISTS entity_ai AFTER INSERT ON entity BEGIN
+    INSERT INTO entity_fts(rowid, ref, props) VALUES (new.id, new.ref, new.props);
+END;
+CREATE TRIGGER IF NOT EXISTS entity_ad AFTER DELETE ON entity BEGIN
+    INSERT INTO entity_fts(entity_fts, rowid, ref, props)
+    VALUES ('delete', old.id, old.ref, old.props);
+END;
+CREATE TRIGGER IF NOT EXISTS entity_au AFTER UPDATE ON entity BEGIN
+    INSERT INTO entity_fts(entity_fts, rowid, ref, props)
+    VALUES ('delete', old.id, old.ref, old.props);
+    INSERT INTO entity_fts(rowid, ref, props) VALUES (new.id, new.ref, new.props);
+END;
+"""
+
+
+def default_path() -> Path:
+    """Where the node's database lives. Override with ASILI_DB."""
+    env = os.environ.get("ASILI_DB")
+    if env:
+        return Path(env).expanduser()
+    return Path.home() / ".asili" / "asili.db"
+
+
+def connect(path: Path | str | None = None) -> sqlite3.Connection:
+    p = Path(path) if path else default_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(p)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys = ON")
+    return con
+
+
+def init(con: sqlite3.Connection) -> None:
+    con.executescript(SCHEMA)
+    con.execute(
+        "INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?)",
+        (str(SCHEMA_VERSION),),
+    )
+    con.commit()
+
+
+# --- writing -----------------------------------------------------------------
+
+def add_run(con, workflow: str, **kw) -> int:
+    cur = con.execute(
+        "INSERT INTO run (workflow, workflow_hash, params, inputs, image_digests,"
+        " status, started_at) VALUES (?,?,?,?,?,?, datetime('now'))",
+        (
+            workflow,
+            kw.get("workflow_hash", "unversioned"),
+            json.dumps(kw.get("params", {})),
+            json.dumps(kw.get("inputs", {})),
+            json.dumps(kw.get("image_digests", {})),
+            kw.get("status", "running"),
+        ),
+    )
+    return cur.lastrowid
+
+
+def finish_run(con, run_id: int, status: str = "ok") -> None:
+    con.execute(
+        "UPDATE run SET status = ?, finished_at = datetime('now') WHERE id = ?",
+        (status, run_id),
+    )
+
+
+def add_entity(con, kind: str, ref: str, props: dict | None = None) -> int:
+    """Insert or update. Returns the entity id."""
+    body = json.dumps(props or {}, sort_keys=True)
+    con.execute(
+        "INSERT INTO entity (kind, ref, props) VALUES (?,?,?)"
+        " ON CONFLICT (kind, ref) DO UPDATE SET props = excluded.props",
+        (kind, ref, body),
+    )
+    row = con.execute(
+        "SELECT id FROM entity WHERE kind = ? AND ref = ?", (kind, ref)
+    ).fetchone()
+    return row["id"]
+
+
+def add_assertion(
+    con,
+    subject: int,
+    predicate: str,
+    tier: str,
+    run_id: int,
+    object: int | None = None,
+    value: float | None = None,
+    unit: str | None = None,
+    confidence: float | None = None,
+) -> int:
+    """Record a claim. `tier` is required -- there is no default, deliberately.
+
+    Omitting the evidence tier is the failure this whole system exists to
+    prevent, so it cannot be omitted.
+    """
+    evidence.validate(tier)
+    cur = con.execute(
+        "INSERT INTO assertion (subject, predicate, object, value, unit,"
+        " confidence, evidence, run_id) VALUES (?,?,?,?,?,?,?,?)",
+        (subject, predicate, object, value, unit, confidence, tier, run_id),
+    )
+    return cur.lastrowid
+
+
+def add_traditional_use(con, plant_entity: int, use_text: str, **kw) -> int:
+    cur = con.execute(
+        "INSERT INTO traditional_use (plant_entity, use_text, source_kind,"
+        " source_ref, community, country, consent_status, abs_agreement)"
+        " VALUES (?,?,?,?,?,?,?,?)",
+        (
+            plant_entity,
+            use_text,
+            kw.get("source_kind", "published"),
+            kw.get("source_ref", "unknown"),
+            kw.get("community"),
+            kw.get("country"),
+            kw["consent_status"],
+            kw.get("abs_agreement"),
+        ),
+    )
+    return cur.lastrowid
+
+
+# --- reading -----------------------------------------------------------------
+
+def search(con, query: str, kind: str | None = None, limit: int = 20) -> list[dict]:
+    """Full-text search over entities."""
+    sql = (
+        "SELECT e.id, e.kind, e.ref, e.props FROM entity_fts f"
+        " JOIN entity e ON e.id = f.rowid WHERE entity_fts MATCH ?"
+    )
+    args: list[Any] = [query]
+    if kind:
+        sql += " AND e.kind = ?"
+        args.append(kind)
+    sql += " ORDER BY rank LIMIT ?"
+    args.append(limit)
+    return [_entity(r) for r in con.execute(sql, args)]
+
+
+def entities(con, kind: str, limit: int = 1000) -> list[dict]:
+    """All entities of a kind, ordered by ref."""
+    rows = con.execute(
+        "SELECT id, kind, ref, props FROM entity WHERE kind = ?"
+        " ORDER BY ref LIMIT ?",
+        (kind, limit),
+    )
+    return [_entity(r) for r in rows]
+
+
+def get_entity(con, kind: str, ref: str) -> dict | None:
+    row = con.execute(
+        "SELECT id, kind, ref, props FROM entity WHERE kind = ? AND ref = ?",
+        (kind, ref),
+    ).fetchone()
+    return _entity(row) if row else None
+
+
+def assertions_about(con, entity_id: int) -> list[dict]:
+    rows = con.execute(
+        "SELECT a.*, s.ref AS subject_ref, s.kind AS subject_kind,"
+        " o.ref AS object_ref, o.kind AS object_kind, r.workflow"
+        " FROM assertion a"
+        " JOIN entity s ON s.id = a.subject"
+        " LEFT JOIN entity o ON o.id = a.object"
+        " JOIN run r ON r.id = a.run_id"
+        " WHERE a.subject = ? OR a.object = ?"
+        " ORDER BY a.id",
+        (entity_id, entity_id),
+    )
+    return [dict(r) for r in rows]
+
+
+def explain(con, assertion_id: int) -> dict | None:
+    """Full provenance for one claim, including the community it came from.
+
+    Attribution is a query result, not a promise. See docs/08-governance.md.
+    """
+    row = con.execute(
+        "SELECT a.*, s.ref AS subject_ref, s.kind AS subject_kind,"
+        " o.ref AS object_ref, r.workflow, r.workflow_hash, r.params,"
+        " r.image_digests, r.started_at"
+        " FROM assertion a"
+        " JOIN entity s ON s.id = a.subject"
+        " LEFT JOIN entity o ON o.id = a.object"
+        " JOIN run r ON r.id = a.run_id WHERE a.id = ?",
+        (assertion_id,),
+    ).fetchone()
+    if not row:
+        return None
+    out = dict(row)
+    out["evidence_meaning"] = evidence.describe(row["evidence"])
+    out["is_prediction"] = evidence.is_prediction(row["evidence"])
+    out["traditional_sources"] = [
+        dict(t)
+        for t in con.execute(
+            "SELECT use_text, source_kind, source_ref, community, country,"
+            " consent_status, abs_agreement FROM traditional_use"
+            " WHERE plant_entity IN (?, ?)",
+            (row["subject"], row["object"]),
+        )
+    ]
+    return out
+
+
+def stats(con) -> dict:
+    out = {
+        "entities": _scalar(con, "SELECT count(*) FROM entity"),
+        "assertions": _scalar(con, "SELECT count(*) FROM assertion"),
+        "runs": _scalar(con, "SELECT count(*) FROM run"),
+        "traditional_uses": _scalar(con, "SELECT count(*) FROM traditional_use"),
+    }
+    out["by_kind"] = {
+        r["kind"]: r["n"]
+        for r in con.execute(
+            "SELECT kind, count(*) AS n FROM entity GROUP BY kind ORDER BY n DESC"
+        )
+    }
+    out["by_evidence"] = {
+        r["evidence"]: r["n"]
+        for r in con.execute(
+            "SELECT evidence, count(*) AS n FROM assertion"
+            " GROUP BY evidence ORDER BY evidence"
+        )
+    }
+    return out
+
+
+def _scalar(con, sql: str) -> int:
+    return con.execute(sql).fetchone()[0]
+
+
+def _entity(row) -> dict:
+    d = dict(row)
+    d["props"] = json.loads(d.pop("props", "{}") or "{}")
+    return d

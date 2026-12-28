@@ -1,0 +1,177 @@
+# Asili Biogen
+
+*From the DNA of every living thing to medicines from trees and herbs.*
+
+An open, African, AI-driven drug-discovery platform. Public genomes and
+pathogens at local-disk speed; DNA and RNA you can read and analyse; an agent
+that designs candidate drugs and scores them in simulation; and a pipeline that
+turns the continent's medicinal trees and herbs into standardised, affordable
+medicines.
+
+***Asili*** is Swahili for *origin* — the source, the root, what a thing
+comes from. Joined to *bio*: the study of origins. Fitting twice over, for a
+platform whose two raw materials are the genomes of living things and the plant
+knowledge Africa has carried for generations.
+
+> **Licence:** MIT · **Package:** `asili` · **Status:** Phase 1 in progress —
+> the store, the evidence ladder, the ethnobotany seed and the CLI run today;
+> the science engines are specified and not yet built.
+
+---
+
+## Install
+
+No Docker, no database server, no admin rights. Python 3.10+ on Windows, macOS
+or Linux:
+
+```bash
+pip install asili          # (from a checkout for now: pip install .)
+asili init
+asili load
+asili stats
+```
+
+The core is stdlib plus PyYAML. Heavy scientific tools arrive later as
+containers that are *invoked*, never imported — so the thing you install to
+read, search and reason over the data stays small enough to run anywhere.
+
+```bash
+asili search Moringa --kind plant
+asili show "Prunus africana"      # harvest + CITES + consent + evidence tiers
+asili sustainability              # which plants need a non-harvest supply route
+asili evidence                    # the ladder
+asili explain 7                   # full provenance for one claim
+```
+
+## The thesis in one paragraph
+
+Africa carries a disproportionate share of the world's infectious-disease
+burden and hosts a tiny fraction of its drug discovery. The knowledge needed to
+change that — every public genome, 200M+ predicted protein structures, millions
+of bioactive compounds, two decades of open AI models — already exists and is
+mostly free. What is missing is infrastructure that puts it in African
+institutions, under African governance, connected to African wet labs.
+
+Asili Biogen does not discover drugs, and it is not a button that turns a
+pathogen's genome into a cure. **It shows a scientist all 4,000,000 molecules
+with a calibrated probability on each, so the 40 they test are chosen with
+sight instead of guesswork.** That multiplier on wet-lab capacity which already
+exists is the entire product.
+
+The platform ranks; the scientist decides. It proposes a default selection and
+it never hides the rest — overriding the ranking on a hunch is a supported
+action, and the most informative one in the system.
+
+The honest promise: compress the first three to five years of discovery —
+finding the target, finding a molecule that hits it, choosing what to
+synthesise — into months, at a fraction of the cost. Median cost to market is
+~US$985M and under 1 in 10 phase I entrants are approved; most of that is spent
+in the clinic. We attack the early 20–30% where African scientists can lead
+without a billion-dollar laboratory.
+
+## The five verbs
+
+| | | |
+|---|---|---|
+| **1 · See** | Genome browsers for every organism, gene maps to the base, RNA secondary structure, 3D viewers for DNA, RNA, proteins and drug complexes — in a browser, on a bad connection | [03-stack.md](docs/03-stack.md) |
+| **2 · Analyse** | Annotation, variant effects, phylogenetics, essentiality, druggability, RNA folding, structure prediction — answering *where can this pathogen be attacked?* from its own sequence | [05-workflows.md](docs/05-workflows.md) |
+| **3 · Design** | Small molecules (including analogues of plant compounds), therapeutic phages, CRISPR guides and vaccine epitopes — designed by AI, constrained by chemistry **and by policy** | [05-workflows.md](docs/05-workflows.md) |
+| **4 · Test** | Simulation first: docking, affinity models, MD, ADMET, metabolic models. Then the laboratory: the platform writes the protocol, tracks the plate, ingests the result, and learns | [10-bench-loop.md](docs/10-bench-loop.md) |
+| **5 · Prove** | Nothing becomes a medicine without trials. The regulatory path, the manufacturing route and the access price are planned from the day a programme opens | [08-governance.md](docs/08-governance.md) |
+
+## The four pillars
+
+| | |
+|---|---|
+| **1 · A Library of Life** | National nodes mirroring GenBank/RefSeq, UniProt, PDB, AlphaFold DB, ChEMBL and the natural-product databases (LOTUS, COCONUT, ANPDB), so a researcher in Kigali or Kisangani works at local-disk speed with the internet down. → [09-nodes.md](docs/09-nodes.md) |
+| **2 · Science engines** | Open, GPU-accelerated pipelines: pathogen genomics and target nomination, structure prediction, docking, generative medicinal chemistry, ADMET, phage discovery, CRISPR guide design, and a natural-products engine that plans extraction and fractionation. → [05-workflows.md](docs/05-workflows.md) |
+| **3 · An agent you can trust** | The whole platform is an MCP server, so any AI assistant can run a discovery campaign — every step logged, every computation an auditable job, and nothing moves toward a laboratory without a named human approving it. → [06-agent-mcp.md](docs/06-agent-mcp.md) |
+| **4 · From tree to trial** | A graph of African medicinal plants — traditional use, chemistry, extraction, evidence grade, consent provenance — feeding the same engines. Artemisinin proved a traditional fever plant can become a first-line therapy. → [05-workflows.md](docs/05-workflows.md) |
+
+## The one rule that prevents the characteristic failure
+
+Every target, compound, plant and claim carries an **evidence tier**. The AI
+must cite it; the interface must display it; no export may strip it.
+
+| | |
+|---|---|
+| **E0** | Traditional use reported only |
+| **E1** | In-vitro activity published |
+| **E2** | Animal data published |
+| **E3** | Human trial data published |
+| **E4** | Approved medicine derived |
+| **C** | Computational prediction — **always labelled as such** |
+
+`C` is not a low grade on the E-scale, it is a different kind of claim, and it
+lives in its own `NOT NULL` column so it can never be silently promoted to a
+fact. Most of what this platform generates is `C`. Saying so plainly is what
+makes the rest credible. → [01-scope.md](docs/01-scope.md)
+
+## What it actually does
+
+| | Input | Output |
+|---|---|---|
+| **Target finding** | A pathogen genome | Ranked, essential, druggable targets with structures |
+| **Hit finding** | A target + a library | Ranked candidates with ADMET and synthesis routes |
+| **Herb to lead** | A plant + a traditional use | Constituents, likely targets, improved analogues, an extraction plan |
+| **Phage matching** | A clinical isolate | A ranked phage cocktail to isolate and test |
+| **CRISPR design** | A resistance gene | Validated guides, with delivery named as the unsolved part |
+| **Epitope design** | A pathogen proteome | Vaccine candidates checked against *African* HLA frequencies |
+
+## Read in this order
+
+| Doc | What it settles |
+|---|---|
+| [00-principles.md](docs/00-principles.md) | Six principles, each with an enforcement point — incl. why Boltz-2 is the default and AlphaFold 3 is not |
+| [01-scope.md](docs/01-scope.md) | What it is, what it is not, and six hard truths about what computation cannot do |
+| [02-architecture.md](docs/02-architecture.md) | Six layers, four tables, one rule |
+| [03-stack.md](docs/03-stack.md) | Python/TypeScript/Rust/Java verdict, and what we never build |
+| [04-data.md](docs/04-data.md) | Every upstream source, its licence, how it is mirrored |
+| [05-workflows.md](docs/05-workflows.md) | The five pipelines, step by step, with their validation tests |
+| [06-agent-mcp.md](docs/06-agent-mcp.md) | The MCP tool surface, and the bounds on the loop |
+| [07-roadmap.md](docs/07-roadmap.md) | Eight phases, each with a demo and a kill criterion |
+| [08-governance.md](docs/08-governance.md) | Benefit sharing, data sovereignty, dual-use screening |
+| [09-nodes.md](docs/09-nodes.md) | National nodes, offline operation, federation |
+| [10-bench-loop.md](docs/10-bench-loop.md) | Protocols, plates, QC, and the loop that makes the platform learn |
+
+## The one rule
+
+All logic lives in `asili/services/`. The web UI, the MCP server and the CLI
+are each a ~150-line adapter over it.
+
+This is why "an AI can drive the whole platform" costs nothing extra — the
+agent gets the same functions a human gets, because there is only one set — and
+why losing the agent offline costs convenience and no capability.
+
+## First three decisions
+
+1. **Ship code publicly before securing partners.** This is infrastructure,
+   not a drug programme, and infrastructure earns collaborators by existing.
+   The trade-off is accepted with eyes open: calibration needs bench results,
+   so the LIMS ingestion path ships early and any lab can opt into a shared
+   calibration set. A hundred labs contributing forty results each beats one
+   partner contributing two hundred.
+2. **Build the validation harness before the screening pipeline.** A screen
+   whose enrichment you have never measured is a random number generator with
+   a progress bar — and when your users are strangers rather than colleagues,
+   published enrichment numbers are the only credential you have.
+3. **Put governance in the schema, not in a policy document.** Consent status
+   and dual-use screening are `NOT NULL` constraints and service-layer gates.
+   Retrofitting them after a funder asks costs the project.
+
+## Licence
+
+**Code: MIT.** The most permissive common licence — use it, fork it, sell what
+you build with it, no obligations back. Chosen so that nothing stands between a
+person and contributing, and consistent with Boltz-2, our default structure
+model, which is also MIT.
+
+**Docs and curated data: CC BY-SA 4.0.** Share-alike here, not on the code: a
+derived *dataset* of African plant and pathogen knowledge should stay open,
+and attribution through to source communities is a governance requirement
+([08-governance.md](docs/08-governance.md)), not a preference.
+
+One known trade-off, recorded rather than hidden: MIT carries no express patent
+grant, where Apache-2.0 does. In a domain whose endgame is patents, that grant
+has real value for contributors and downstream users. Reconsider if the project
+ever takes corporate contributions at scale.

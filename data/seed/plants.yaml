@@ -1,0 +1,329 @@
+# Asili Biogen — ethnobotany seed records
+#
+# STATUS: UNVERIFIED. Every record carries `verified: false` until a named
+# reviewer has checked it against primary literature and local ethnobotanical
+# sources. Nothing here may be used for laboratory work, publication or any
+# commercial-intent workflow while `verified` is false — the service layer
+# enforces this, it is not a convention.
+#
+# Evidence tiers (see docs/01-scope.md):
+#   E0 traditional use only · E1 in vitro · E2 animal · E3 human trials
+#   E4 approved/marketed medicine derived · C computational prediction
+#
+# `consent_status` follows docs/08-governance.md. These records derive from
+# published literature, so they are `published_literature`. Field records
+# collected with healers' associations require `pic_obtained` and an
+# `abs_agreement`, and the named community as a contributor.
+#
+# `harvest_concern` is derived, not asserted: bark and root harvesting is
+# destructive. Rule — never bark or roots where leaves or seeds suffice.
+
+schema_version: 1
+reviewed_by: null
+records:
+
+  - species: Artemisia annua
+    common: [sweet wormwood]
+    part: leaves
+    preparation: [decoction, infusion]
+    uses: [malaria, fever]
+    compounds: [artemisinin, artesunate, artemether]
+    evidence: E4
+    harvest_concern: none
+    cultivated: true
+    teaches: >
+      The proof case. A traditional fever plant became first-line malaria
+      therapy (ACTs). Also the cautionary note: artemisinin is non-polar, so
+      teas are sub-therapeutic — traditional preparation and effective dose are
+      not the same thing.
+    consent_status: published_literature
+    verified: false
+
+  - species: Cryptolepis sanguinolenta
+    common: [nibima]
+    part: roots
+    preparation: [decoction]
+    uses: [malaria, urinary tract infection]
+    compounds: [cryptolepine, quindoline]
+    evidence: E1
+    harvest_concern: destructive_root
+    teaches: >
+      African indoloquinoline scaffold with broad anti-infective activity.
+      Narrow therapeutic window — a medicinal-chemistry problem to solve, which
+      is exactly what W3's analogue generation is for.
+    consent_status: published_literature
+    verified: false
+
+  - species: Prunus africana
+    common: [African cherry, red stinkwood]
+    part: bark
+    preparation: [decoction, extract]
+    uses: [benign prostatic hyperplasia, prostate complaints]
+    compounds: [beta-sitosterol, n-docosanol]
+    evidence: E3
+    harvest_concern: destructive_bark
+    cites: Appendix_II
+    teaches: >
+      Became a registered medicine in Europe; over-harvesting put it on CITES
+      Appendix II. THE sustainability case study — a lead from this species
+      must produce a synthesis, cultivation or cell-culture route, never a
+      harvest plan.
+    consent_status: published_literature
+    verified: false
+
+  - species: Rauvolfia vomitoria
+    common: [African serpentwood]
+    part: roots
+    preparation: [decoction, powder]
+    uses: [hypertension, insomnia]
+    compounds: [reserpine, ajmalicine]
+    evidence: E4
+    harvest_concern: destructive_root
+    teaches: >
+      Reserpine opened modern antihypertensive therapy and psychopharmacology.
+      The African Apocynaceae alkaloid trove is under-explored.
+    consent_status: published_literature
+    verified: false
+
+  - species: Voacanga africana
+    common: [voacanga]
+    part: [seeds, bark]
+    preparation: [decoction]
+    uses: [cardiac tonic]
+    compounds: [voacangine, voacamine]
+    evidence: E1
+    harvest_concern: destructive_bark
+    teaches: >
+      Voacamine reverses multidrug resistance. A template for ADJUVANTS — a
+      compound that restores a failing antibiotic is as valuable as a new one
+      and faces a shorter regulatory path.
+    consent_status: published_literature
+    verified: false
+
+  - species: Vernonia amygdalina
+    common: [bitter leaf, ewuro, onugbu]
+    part: leaves
+    preparation: [decoction, infusion, vegetable]
+    uses: [fever, intestinal worms, diabetes]
+    compounds: [vernodalin, vernolepin]
+    evidence: E2
+    harvest_concern: none
+    cultivated: true
+    teaches: >
+      A daily food with real anti-infective chemistry. "Food as medicine" can
+      be validated without synthesis, and dietary safety history lowers the
+      toxicology barrier.
+    consent_status: published_literature
+    verified: false
+
+  - species: Garcinia kola
+    common: [bitter kola, orogbo]
+    part: seeds
+    preparation: [chewed, decoction]
+    uses: [cough, liver complaints]
+    compounds: [kolaviron, garcinol]
+    evidence: E1
+    harvest_concern: none
+    teaches: >
+      Hepatoprotective and antiviral in vitro. Kolaviron is a well-characterised
+      Nigerian biflavonoid fraction — a standardised starting point for
+      antiviral medicinal chemistry.
+    consent_status: published_literature
+    verified: false
+
+  - species: Nauclea latifolia
+    common: [pin-and-wine tree, African peach]
+    part: [roots, bark]
+    preparation: [decoction]
+    uses: [malaria, diabetes]
+    compounds: [strictosamide]
+    evidence: E1
+    harvest_concern: destructive_root
+    teaches: >
+      Widely used West African antimalarial. Strictosamide isolates in gram
+      quantities, which makes analogue work practical rather than theoretical.
+    consent_status: published_literature
+    verified: false
+
+  - species: Hypoxis hemerocallidea
+    common: [African potato]
+    part: corm
+    preparation: [decoction, powder]
+    uses: [immune tonic]
+    compounds: [hypoxoside, rooperol]
+    evidence: E2
+    harvest_concern: destructive_corm
+    teaches: >
+      Popular and commercially successful, thin clinical evidence, real
+      toxicity questions. The reason evidence grading exists — commercial
+      success is not evidence.
+    consent_status: published_literature
+    verified: false
+
+  - species: Sutherlandia frutescens
+    common: [cancer bush, kankerbos, unwele]
+    part: leaves
+    preparation: [infusion]
+    uses: [wasting, stress]
+    compounds: [L-canavanine, D-pinitol, saponins]
+    evidence: E3
+    harvest_concern: none
+    interaction_risk: [CYP3A4, P-glycoprotein]
+    teaches: >
+      Small human trials exist AND herb-drug interaction risk is real. Must be
+      screened against antiretrovirals before any co-administration — see W8.
+    consent_status: published_literature
+    verified: false
+
+  - species: Azadirachta indica
+    common: [neem, dogoyaro]
+    part: [leaves, bark, seeds]
+    preparation: [decoction, oil]
+    uses: [malaria, skin conditions]
+    compounds: [azadirachtin, nimbin, gedunin]
+    evidence: E2
+    harvest_concern: none
+    cultivated: true
+    toxicity_flag: "Neem oil is dangerous to infants — documented fatal encephalopathy"
+    teaches: >
+      Azadirachtin became a biopesticide; gedunin is an HSP90 inhibitor. Also a
+      safety case: widely used and genuinely hazardous in a specific population.
+    consent_status: published_literature
+    verified: false
+
+  - species: Aframomum melegueta
+    common: [grains of paradise, atare]
+    part: seeds
+    preparation: [chewed, decoction]
+    uses: [digestive complaints, cough]
+    compounds: [6-gingerol, 6-paradol]
+    evidence: E1
+    harvest_concern: none
+    cultivated: true
+    teaches: >
+      Lipophilic, drug-like, cheap. Good scaffolds for a focused library, and
+      seed harvest is non-destructive.
+    consent_status: published_literature
+    verified: false
+
+  - species: Warburgia ugandensis
+    common: [East African greenheart]
+    part: bark
+    preparation: [decoction]
+    uses: [antimicrobial, antifungal]
+    compounds: [polygodial, warburganal]
+    evidence: E1
+    harvest_concern: destructive_bark
+    teaches: >
+      Potent antifungal dialdehydes that synergise with conventional drugs.
+      Another adjuvant template. Bark harvesting threatens the species —
+      cultivation or heterologous production required.
+    consent_status: published_literature
+    verified: false
+
+  - species: Zanthoxylum zanthoxyloides
+    common: [orin-ata, candle wood]
+    part: roots
+    preparation: [decoction, chewing stick]
+    uses: [sickle-cell crisis, oral care]
+    compounds: [fagaramide, fagaronine]
+    evidence: E1
+    harvest_concern: destructive_root
+    teaches: >
+      The most-studied Nigerian sickle-cell plant, and the active principle is
+      unresolved. An ideal bioassay-guided fractionation target — the platform
+      should be able to say "we do not know which molecule does this" and route
+      it to the bench.
+    consent_status: published_literature
+    verified: false
+
+  - species: Cajanus cajan
+    common: [pigeon pea]
+    part: leaves
+    preparation: [decoction]
+    uses: [malaria, sickle-cell]
+    compounds: [cajaninstilbene acid, longistylins]
+    evidence: E1
+    harvest_concern: none
+    cultivated: true
+    teaches: >
+      A food legume with antisickling and antiplasmodial chemistry, harvested
+      non-destructively from an existing crop. Supply chain already exists —
+      the rarest and most underrated advantage a natural-product lead can have.
+    consent_status: published_literature
+    verified: false
+
+  - species: Moringa oleifera
+    common: [moringa, zogale, drumstick tree]
+    part: [leaves, seeds]
+    preparation: [infusion, powder, vegetable]
+    uses: [tonic, antimicrobial]
+    compounds: [glucomoringin, moringin, rhamnetin]
+    evidence: E3
+    harvest_concern: none
+    cultivated: true
+    teaches: >
+      The clearest "tree for medicine": nutrition, antimicrobial chemistry and
+      water-purifying seed proteins in one fast-growing cultivated tree.
+    consent_status: published_literature
+    verified: false
+
+  - species: Enantia chlorantha
+    common: [African yellowwood, awopa]
+    part: stem_bark
+    preparation: [decoction]
+    uses: [malaria, jaundice]
+    compounds: [palmatine, jatrorrhizine]
+    evidence: E1
+    harvest_concern: destructive_bark
+    teaches: >
+      Protoberberine alkaloids are drug-like scaffolds active against bacteria
+      and parasites. Related to berberine, which has extensive pharmacology.
+    consent_status: published_literature
+    verified: false
+
+  - species: Morinda lucida
+    common: [oruwo, brimstone tree]
+    part: [roots, bark]
+    preparation: [decoction]
+    uses: [malaria, fever]
+    compounds: [damnacanthal, alizarin, lucidin]
+    evidence: E2
+    harvest_concern: destructive_root
+    toxicity_flag: "Lucidin is genotoxic and must be fractionated away"
+    teaches: >
+      Anthraquinones are easy to modify, and one constituent is genotoxic. A
+      clean demonstration that extract-level activity is not a lead — you must
+      know which molecule you have.
+    consent_status: published_literature
+    verified: false
+
+  - species: Kigelia africana
+    common: [sausage tree]
+    part: [fruit, bark]
+    preparation: [decoction, poultice]
+    uses: [skin conditions, antimicrobial]
+    compounds: [kigelinone, isopinnatal]
+    evidence: E1
+    harvest_concern: destructive_bark
+    teaches: >
+      Reported activity against Gram-negative bacteria — the hardest pathogens
+      to treat and the highest-priority AMR gap. Fruit harvesting is
+      non-destructive; prefer it over bark.
+    consent_status: published_literature
+    verified: false
+
+  - species: Khaya senegalensis
+    common: [African mahogany, dogoyaro]
+    part: stem_bark
+    preparation: [decoction]
+    uses: [malaria, fever]
+    compounds: [khayanolides, khayasin]
+    evidence: E1
+    harvest_concern: destructive_bark
+    teaches: >
+      Limonoids (meliacins) are a large, under-explored African scaffold
+      family. High chemical-novelty potential, which is where natural products
+      beat synthetic libraries.
+    consent_status: published_literature
+    verified: false
