@@ -94,6 +94,23 @@ The most valuable contribution, and the one with real obligations.
 - Prefer a renewable plant part. If a record uses bark or root where leaves or
   seeds would serve, say so in `teaches`.
 
+## The most valuable thing you can contribute
+
+**A verified SMILES string for a seed compound.**
+
+Most records in `data/seed/plants.yaml` have no structure, so extraction
+planning falls back to guessing polarity from the compound's *name*. With a
+structure it uses computed logP, and PAINS screening and synthetic
+accessibility become available for that molecule.
+
+We deliberately did **not** fill these in from memory. A plausible-but-wrong
+SMILES produces a confidently wrong logP, which is worse than no logP: the
+fallback announces that it is guessing, while a bad structure does not.
+
+To add one: cite the primary literature or a database entry (PubChem CID,
+ChEMBL ID) in the record, and leave `verified: false` until a named reviewer
+has checked it.
+
 ## What we will not merge
 
 Reimplementations of tools that already exist (aligners, docking engines,

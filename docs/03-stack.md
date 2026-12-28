@@ -199,7 +199,12 @@ clusters), MIBiG (characterised clusters). The route to making a plant compound
 in yeast instead of stripping bark — see W7 in
 [05-workflows.md](05-workflows.md).
 
-**Chemistry** — RDKit (the foundation; everything touches it), Open Babel,
+**Chemistry** — RDKit (the foundation; everything touches it). *Shipped as the
+optional `[chem]` extra, not a core dependency: it is a large binary wheel, and
+`pip install asili` has to work on any machine. `asili/chem.py` wraps it so
+every structure-based function degrades with `available: false` and an install
+hint rather than raising ImportError. This is the pattern to copy for every
+heavyweight scientific dependency that follows.*, Open Babel,
 AutoDock Vina / QuickVina-W, **GNINA 1.3** (CNN rescoring, covalent docking),
 DiffDock-L (pose diversity), ADMET-AI (ADMET prediction), Chemprop (train on
 *your own* assay data — this is what produced halicin and abaucin),

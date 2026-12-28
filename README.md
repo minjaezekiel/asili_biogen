@@ -35,6 +35,19 @@ The core is stdlib plus PyYAML. Heavy scientific tools arrive later as
 containers that are *invoked*, never imported — so the thing you install to
 read, search and reason over the data stays small enough to run anywhere.
 
+**Optional extras**, each of which the node runs without:
+
+```bash
+pip install "asili[chem]"   # RDKit: real logP, PAINS filtering, synthesis difficulty
+pip install "asili[mcp]"    # expose the node to Claude, Cursor, Cline, Zed
+pip install "asili[all]"
+```
+
+Without `chem`, extraction planning infers polarity from compound names and
+says so in its output. With it, polarity comes from computed logP. Nothing
+breaks either way — every structure-based result carries `available: false`
+and an install hint when RDKit is missing.
+
 ### If you are not a programmer, use this one
 
 ```bash
@@ -150,6 +163,7 @@ makes the rest credible. → [01-scope.md](docs/01-scope.md)
 | **Dosing** | A compound + molecular weight | A dilution series, stock solution, DMSO check, and the mass to weigh out |
 | **Derivatives** | A compound + its defect | Scaffold-preserving medicinal-chemistry moves |
 | **Mass production** | A dose and a target price | Campaign tonnage, starting material, implied cost per kg |
+| **Structure analysis** | A SMILES string | logP, drug-likeness, **PAINS alerts**, synthetic difficulty *(needs `[chem]`)* |
 
 Plants are the richest starting point, not a restriction: `add_compound`
 registers any molecule — synthetic, semi-synthetic, or an approved medicine —

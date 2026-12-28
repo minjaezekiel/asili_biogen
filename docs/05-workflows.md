@@ -170,7 +170,9 @@ Decisions worth knowing:
   bioassay-guided fractionation" — a wet-lab task, correctly named.
 - **PAINS filtering is strict here**, because plant chemistry is full of
   promiscuous binders that light up every assay and have killed years of
-  effort in well-funded labs.
+  effort in well-funded labs. *Implemented:* `compound_properties(smiles)`
+  runs RDKit's 480-entry PAINS catalogue. A clean result is reported as weak
+  evidence, never as a clearance — the detergent control runs regardless.
 - **ADMET carries an applicability-domain flag.** Natural products sit outside
   most ADMET training distributions. Reporting a confident number there is
   lying with a decimal point.
@@ -221,7 +223,7 @@ that **reproduces the healer's method and then improves on it**.
 |---|---|---|
 | Decoction / infusion (water) | Polar: hypoxoside, strictosamide, saponins, amino acids | Matches traditional use; cheap; safe; the route to a standardised herbal medicine |
 | Maceration / percolation (ethanol–water) | Alkaloids, flavonoids, phenolics — cryptolepine, kolaviron | Broad-spectrum; alcohol recoverable; scales to GMP |
-| Acid–base partition after acidified alcohol | Alkaloid enrichment — palmatine, voacangine, reserpine | **10–50× enrichment of the active class in a single step.** Highest value per unit of effort in the whole table |
+| Acid–base partition after acidified alcohol | Alkaloid enrichment — palmatine, voacangine, reserpine | **10–50× enrichment of the active class in a single step.** Highest value per unit of effort in the whole table. *Implemented:* proposed only when a structure shows a protonatable nitrogen, and it distinguishes an aliphatic amine (pKa ~9–11, the partition works) from a pyridine-type nitrogen (pKa possibly <1, it may not). Caffeine looks like an alkaloid by substructure and behaves like a neutral compound; presence of nitrogen is the wrong question, strength is |
 | Soxhlet, ultrasound- (UAE) or microwave-assisted (MAE) | Lower-polarity: artemisinin, limonoids, paradols | Fast, and **low solvent consumption — which matters because solvents are imported and expensive** |
 | Supercritical CO₂ | Lipophilic actives with no solvent residue | Clean label for pharmaceutical standardisation; equipment shared at hub nodes |
 | Liquid–liquid partition (hexane → DCM → EtOAc → butanol → water) | Bioassay-guided fractionation | Splits crude extract into polarity bands so the assay can locate the activity |

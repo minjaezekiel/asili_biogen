@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from . import evidence, seed, store
+from . import chem, evidence, seed, store
 
 # --- the tool catalogue ------------------------------------------------------
 # name -> (function, policy, one-line description for an AI client)
@@ -262,6 +262,85 @@ _CLASSES = [
     ),
 ]
 
+
+def _compound_smiles(con, name: str) -> str:
+    """Return the stored SMILES for a compound, or "" if the node has none.
+
+    Most seed records carry no structure yet. Fabricating SMILES from memory
+    would silently produce wrong logP, which is worse than no logP at all, so
+    the fallback is an honest guess from the name instead. Contributing
+    verified structures is the most useful addition to the dataset.
+    """
+    e = store.get_entity(con, "compound", name)
+    return (e or {}).get("props", {}).get("smiles", "") or ""
+
+
+def _extraction_steps(con, compounds: list[str]) -> list[dict]:
+    """Group constituents by polarity and choose a method for each group.
+
+    Prefers logP computed from a stored structure; falls back to inferring a
+    compound class from its name. Which one was used is recorded in every
+    step's `source`, so a reader can tell a measurement from a guess.
+    """
+    groups: dict[str, dict] = {}
+    for name in compounds:
+        polarity = method = source = None
+
+        smiles = _compound_smiles(con, name)
+        if smiles and chem.available():
+            d = chem.descriptors(smiles)
+            if "logp" in d:
+                polarity, method = chem.polarity_from_logp(d["logp"])
+                source = f"computed logP {d['logp']}"
+
+        if method is None:
+            low = name.lower()
+            for keys, klass, how in _CLASSES:
+                if any(k in low for k in keys):
+                    polarity, method, source = klass, how, "inferred from name"
+                    break
+
+        if method is None:
+            continue
+        step = groups.setdefault(
+            method,
+            {"method": method, "polarity": polarity, "targets": [], "source": source},
+        )
+        step["targets"].append(name)
+    return list(groups.values())
+
+
+def _alkaloid_enrichment(con, compounds: list[str]) -> dict | None:
+    """Propose an acid-base partition when a protonatable nitrogen is present.
+
+    The highest-yield single operation in alkaloid work -- 10-50x enrichment
+    in one step -- so it goes first when it applies. Requires a structure;
+    returns None without one rather than guessing from a name ending in -ine.
+    """
+    if not chem.available():
+        return None
+    strong, weak = [], []
+    for name in compounds:
+        smiles = _compound_smiles(con, name)
+        if not smiles:
+            continue
+        kind = chem.descriptors(smiles).get("basic_nitrogen_type")
+        if kind == "aliphatic_amine":
+            strong.append(name)
+        elif kind == "aromatic_only":
+            weak.append(name)
+    if not strong and not weak:
+        return None
+    kind = "aliphatic_amine" if strong else "aromatic_only"
+    return {
+        "method": "Acid-base partition after acidified alcohol",
+        "polarity": "basic (protonatable)",
+        "targets": strong + weak,
+        "source": f"computed: basic nitrogen ({kind})",
+        "caveat": chem.PARTITION_ADVICE[kind],
+    }
+
+
 #: Traditional preparation -> what it would actually have pulled out.
 _TRADITIONAL = {
     "decoction": "polar compounds: sugars, tannins, saponins, alkaloid salts",
@@ -300,21 +379,10 @@ def extraction_plan(con, species: str) -> dict | None:
     p = get_plant(con, species)
     if not p:
         return None
-    steps, seen = [], set()
-    for name in p.get("compounds", []):
-        low = name.lower()
-        for keys, polarity, method in _CLASSES:
-            if any(k in low for k in keys):
-                if method not in seen:
-                    seen.add(method)
-                    steps.append(
-                        {"targets": [name], "polarity": polarity, "method": method}
-                    )
-                else:
-                    next(s for s in steps if s["method"] == method)["targets"].append(
-                        name
-                    )
-                break
+    steps = _extraction_steps(con, p.get("compounds", []))
+    enrichment = _alkaloid_enrichment(con, p.get("compounds", []))
+    if enrichment:
+        steps.insert(0, enrichment)
     traditional = [
         {"preparation": prep, "would_extract": _TRADITIONAL.get(prep, "unknown")}
         for prep in p.get("preparation", [])
@@ -345,6 +413,12 @@ def extraction_plan(con, species: str) -> dict | None:
                 "bioassay-guided fractionation.",
             }
         ],
+        "polarity_source": (
+            "computed logP (RDKit)"
+            if chem.available()
+            else "inferred from compound names -- install RDKit for real "
+            'values: pip install "asili[chem]"'
+        ),
         "fractionation": "hexane -> DCM -> ethyl acetate -> butanol -> water, "
         "assaying each band",
         "mismatch_warning": mismatch,
@@ -640,6 +714,59 @@ def derivatise(con, compound: str, problem: str = "solubility") -> dict:
     }
 
 
+@tool(
+    "analyse",
+    "Compute a molecule's properties from its structure: weight, logP, "
+    "drug-likeness, PAINS alerts and synthetic difficulty. Needs the optional "
+    "chemistry extra.",
+)
+def compound_properties(con, smiles: str) -> dict:
+    """Return everything structure-derived about one molecule, in one call.
+
+    Combines descriptors, the PAINS screen and synthetic accessibility,
+    because a caller asking about a structure almost always wants all three,
+    and three round trips waste a model's context.
+
+    Returns `available: False` with an install hint when RDKit is absent. The
+    node still runs; it simply cannot answer this.
+    """
+    if not chem.available():
+        return {
+            "available": False,
+            "reason": 'structure analysis needs: pip install "asili[chem]"',
+            "smiles": smiles,
+        }
+    out = {
+        "smiles": smiles,
+        "descriptors": chem.descriptors(smiles),
+        "pains": chem.pains(smiles),
+        "synthesis": chem.synthetic_accessibility(smiles),
+        "evidence": "C",
+    }
+    d = out["descriptors"]
+    if "logp" in d:
+        polarity, method = chem.polarity_from_logp(d["logp"])
+        out["extraction"] = {"polarity": polarity, "method": method}
+        out["partition"] = chem.PARTITION_ADVICE[d["basic_nitrogen_type"]]
+    return out
+
+
+@tool(
+    "analyse",
+    "Compare two molecules: does a proposed analogue still belong to the same "
+    "chemical series as its parent?",
+)
+def compare_compounds(con, smiles_a: str, smiles_b: str) -> dict:
+    """Report Tanimoto similarity, to check an analogue kept its scaffold.
+
+    docs/05-workflows.md requires analogue generation to be
+    scaffold-preserving: evolution optimised a natural product's core for
+    binding, so the work is fixing what surrounds it. This checks that
+    requirement instead of assuming it.
+    """
+    return chem.similarity(smiles_a, smiles_b)
+
+
 # --- DOSING: the arithmetic that gates every bench experiment ----------------
 
 
@@ -691,6 +818,9 @@ def assay_plan(
     e = store.get_entity(con, "compound", compound)
     if not mw and e:
         mw = float(e["props"].get("mw") or 0)
+        # A stored structure is enough; nobody needs to have weighed it.
+        if not mw and chem.available():
+            mw = chem.descriptors(e["props"].get("smiles", "")).get("mw") or 0
     if not mw:
         return {
             "error": f"molecular weight unknown for {compound!r}. "

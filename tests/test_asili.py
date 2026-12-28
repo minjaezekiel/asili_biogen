@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from asili import evidence, seed, services, store  # noqa: E402
+from asili import chem, evidence, seed, services, store  # noqa: E402
 
 
 def test_evidence_ladder():
@@ -329,6 +329,135 @@ def test_harvest_vocabulary_matches_the_deriver(con):
         assert seed.harvest_concern({"part": part}) != "none", part
     for part in services._HARVEST_VOCABULARY["renewable_parts"]:
         assert seed.harvest_concern({"part": part}) == "none", part
+
+
+# --- chemistry: every test below must pass with AND without RDKit ----------
+
+
+class _NoRDKit:
+    """Pretend RDKit is absent, to exercise the degraded path."""
+
+    def __enter__(self):
+        self._saved = chem.HAVE_RDKIT
+        chem.HAVE_RDKIT = False
+        return self
+
+    def __exit__(self, *exc):
+        chem.HAVE_RDKIT = self._saved
+        return False
+
+
+def test_node_works_without_rdkit(con):
+    """Absent RDKit must degrade, never raise. This is the install promise."""
+    seed.ingest(con)
+    with _NoRDKit():
+        assert chem.available() is False
+        for out in (
+            chem.descriptors("CCO"),
+            chem.pains("CCO"),
+            chem.synthetic_accessibility("CCO"),
+            chem.similarity("CCO", "CCO"),
+        ):
+            assert out["available"] is False
+            assert "asili[chem]" in out["reason"]
+        props = services.compound_properties(con, "CCO")
+        assert props["available"] is False and "asili[chem]" in props["reason"]
+        # the plant pipeline still works, by inferring polarity from names
+        plan = services.extraction_plan(con, "Artemisia annua")
+        assert plan["proposed_steps"]
+        assert "inferred from compound names" in plan["polarity_source"]
+
+
+def test_computed_logp_replaces_the_name_guess(con):
+    """With a structure, the method comes from logP, not from the name."""
+    if not chem.available():
+        return
+    seed.ingest(con)
+    before = services.extraction_plan(con, "Artemisia annua")
+    assert all(s["source"] == "inferred from name" for s in before["proposed_steps"])
+
+    services.add_compound(
+        con, "artemisinin", smiles="CC1=CCC2C(C)C(=O)OC3OC4(C)CCC1C32OO4"
+    )
+    after = services.extraction_plan(con, "Artemisia annua")
+    sources = [s["source"] for s in after["proposed_steps"]]
+    assert any(x.startswith("computed logP") for x in sources), sources
+
+
+def test_polarity_bands_are_ordered_and_total():
+    """Every logP maps to exactly one band, with no gap at a boundary."""
+    if not chem.available():
+        return
+    seen = [
+        chem.polarity_from_logp(x)[0]
+        for x in (-3.0, -0.01, 0.0, 1.9, 2.0, 3.9, 4.0, 12.0)
+    ]
+    assert seen == [
+        "polar",
+        "polar",
+        "moderately polar",
+        "moderately polar",
+        "moderately lipophilic",
+        "moderately lipophilic",
+        "lipophilic",
+        "lipophilic",
+    ], seen
+
+
+def test_basic_nitrogen_strength_not_just_presence():
+    """Caffeine has a pyridine-type N but will not survive acid-base partition.
+
+    Reporting presence alone would send a lab down a route that cannot work.
+    Quinine (aliphatic amine, pKa ~9) must be distinguished from caffeine
+    (imidazole N, pKa ~0.6).
+    """
+    if not chem.available():
+        return
+    kinds = {
+        "quinine": "COc1ccc2nccc(C(O)C3CC4CCN3CC4C=C)c2c1",
+        "caffeine": "Cn1cnc2c1c(=O)n(C)c(=O)n2C",
+        "artemisinin": "CC1=CCC2C(C)C(=O)OC3OC4(C)CCC1C32OO4",
+    }
+    got = {k: chem.descriptors(v)["basic_nitrogen_type"] for k, v in kinds.items()}
+    assert got == {
+        "quinine": "aliphatic_amine",
+        "caffeine": "aromatic_only",
+        "artemisinin": "none",
+    }, got
+    assert "pKa" in chem.PARTITION_ADVICE["aromatic_only"]
+
+
+def test_pains_catches_a_known_interferer():
+    """Catechol is the textbook PAINS motif and must be flagged."""
+    if not chem.available():
+        return
+    bad = chem.pains("Oc1ccccc1O")
+    assert bad["flagged"] and bad["alerts"]
+    clean = chem.pains("CC1=CCC2C(C)C(=O)OC3OC4(C)CCC1C32OO4")
+    assert not clean["flagged"]
+    # a clean result must never read as a guarantee
+    assert "not a clean bill of health" in clean["verdict"]
+
+
+def test_invalid_smiles_is_reported_not_raised():
+    """Models and users both send malformed SMILES. It must not crash."""
+    if not chem.available():
+        return
+    for fn in (chem.descriptors, chem.pains, chem.synthetic_accessibility):
+        out = fn("this is not a molecule")
+        assert "error" in out, fn.__name__
+    assert "error" in chem.similarity("bad", "CCO")
+
+
+def test_molecular_weight_can_come_from_a_structure(con):
+    """A compound nobody has weighed can still be dosed."""
+    if not chem.available():
+        return
+    services.add_compound(
+        con, "artemisinin", smiles="CC1=CCC2C(C)C(=O)OC3OC4(C)CCC1C32OO4"
+    )
+    plan = services.assay_plan(con, "artemisinin", stock_mm=100)
+    assert abs(plan["mw"] - 280.32) < 0.1, plan["mw"]
 
 
 if __name__ == "__main__":
