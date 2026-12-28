@@ -20,6 +20,7 @@ from . import bench as _bench
 from . import chem, evidence, runner, seed, store
 from . import dock as _dock
 from . import enrichment as _enrichment
+from . import genome as _genome
 from . import report as _report
 from . import screen as _screen
 
@@ -1630,6 +1631,159 @@ def _tool_failed(name: str, exc: Exception) -> dict:
             "at https://github.com/minjaezekiel/asili_biogen/issues"
         ),
     }
+
+
+@tool(
+    "discover",
+    "Read a DNA, RNA or protein sequence: what it is, how long, base "
+    "composition and GC content. Accepts FASTA or raw sequence.",
+)
+def read_sequence(con, sequence: str) -> dict:
+    """Describe a sequence a user has pasted or uploaded.
+
+    The first thing anyone does with a sequence is look at it, and until
+    now this node had no way to. Deliberately forgiving about input:
+    sequence arrives wrapped, numbered and mixed-case out of papers and
+    flat files, and refusing that would make the tool useless to the
+    person it is for.
+
+    Args:
+        con: an open connection (unused; kept for the uniform signature).
+        sequence: FASTA or raw sequence.
+
+    Returns:
+        A record per FASTA entry with its kind, length, composition and
+        GC content, plus the first 240 residues so a caller can show
+        something without holding a whole chromosome in a browser.
+
+    """
+    text = sequence or ""
+    records = (
+        _genome.read_fasta(text)
+        if ">" in text
+        else [{"id": "", "description": "", "sequence": _genome.clean(text)}]
+    )
+    if not any(r["sequence"] for r in records):
+        return {"read": False, "reason": "no sequence found in that text"}
+    out = []
+    for r in records:
+        comp = _genome.composition(r["sequence"])
+        out.append(
+            {
+                "id": r["id"],
+                "description": r["description"],
+                **comp,
+                "preview": r["sequence"][:240],
+                "truncated_preview": len(r["sequence"]) > 240,
+            }
+        )
+    return {"read": True, "n_records": len(out), "records": out}
+
+
+@tool(
+    "analyse",
+    "Find open reading frames in all six frames of a DNA or RNA sequence "
+    "and translate them. An ORF is a candidate gene, not a gene.",
+)
+def find_orfs(con, sequence: str, min_aa: int = 100) -> dict:
+    """Find candidate coding regions in a nucleotide sequence.
+
+    The honest framing is in the result, not only in this docstring: a
+    long ORF is somewhere to look. Calling genes properly needs a trained
+    model, ribosome-binding sites and homology, none of which this node
+    has. Saying that beside the numbers is the same discipline as
+    labelling a docking score `C`.
+
+    Args:
+        con: an open connection (unused).
+        sequence: FASTA or raw DNA/RNA.
+        min_aa: shortest ORF to report, in amino acids.
+
+    Returns:
+        ORFs longest first, with forward-strand coordinates, and a
+        `ceiling` naming what this method cannot tell you.
+
+    """
+    recs = (
+        _genome.read_fasta(sequence)
+        if ">" in (sequence or "")
+        else [{"id": "", "sequence": _genome.clean(sequence or "")}]
+    )
+    seq = recs[0]["sequence"] if recs else ""
+    kind = _genome.kind_of(seq)
+    if kind not in ("dna", "rna"):
+        return {
+            "ran": False,
+            "reason": f"this looks like {kind}, and ORF finding needs "
+            f"nucleotide sequence",
+        }
+    found = _genome.orfs(seq, min_aa=max(1, int(min_aa)))
+    return {
+        "ran": True,
+        "sequence_length": len(seq),
+        "min_aa": min_aa,
+        "n_orfs": len(found),
+        "orfs": found,
+        "evidence": "C",
+        "ceiling": (
+            "An ORF is a start codon with an in-frame stop and nothing "
+            "between them. That is a hypothesis about a gene. Real gene "
+            "calling uses a trained model (Prodigal, GeneMark), "
+            "ribosome-binding sites and homology to known proteins, none "
+            "of which this node has. Treat a long ORF as somewhere to "
+            "look, and expect false positives in GC-rich sequence."
+        ),
+    }
+
+
+@tool(
+    "analyse",
+    "Translate a nucleotide sequence to protein, or report codon usage, "
+    "so a gene can be expressed and its product docked.",
+)
+def translate_sequence(con, sequence: str, codon_usage: bool = False) -> dict:
+    """Turn a coding sequence into the protein this platform can dock.
+
+    This is the join between the sequence half of the platform and the
+    structural half: a translated ORF is a protein sequence, and a
+    protein sequence is what AlphaFold DB is keyed on.
+
+    Args:
+        con: an open connection (unused).
+        sequence: FASTA or raw DNA/RNA.
+        codon_usage: also report codon frequencies, which is how a rare-codon
+            problem is spotted before anyone orders a construct.
+
+    Returns:
+        The protein, its length, and optionally codon usage.
+
+    """
+    recs = (
+        _genome.read_fasta(sequence)
+        if ">" in (sequence or "")
+        else [{"id": "", "sequence": _genome.clean(sequence or "")}]
+    )
+    seq = recs[0]["sequence"] if recs else ""
+    kind = _genome.kind_of(seq)
+    if kind not in ("dna", "rna"):
+        return {"ran": False, "reason": f"this looks like {kind}, not nucleotide"}
+    protein = _genome.translate(seq)
+    out = {
+        "ran": True,
+        "nucleotide_length": len(seq),
+        "protein": protein,
+        "protein_length": len(protein.rstrip("*")),
+        "has_internal_stop": "*" in protein.rstrip("*"),
+        "note": (
+            "An internal stop means this is not a single coding sequence "
+            "in this frame -- check the frame, or the strand."
+        )
+        if "*" in protein.rstrip("*")
+        else "",
+    }
+    if codon_usage:
+        out["codon_usage"] = _genome.codon_usage(seq)
+    return out
 
 
 def tool_schemas() -> list[dict]:

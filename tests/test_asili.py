@@ -1201,6 +1201,72 @@ def test_the_page_reads_keys_the_tools_actually_return(con):
         assert wrong not in web.PAGE, f"the page reads {wrong}, which is never set"
 
 
+def test_translation_and_strands_are_right():
+    """Known answers. Everything downstream inherits an error here."""
+    from asili import genome as g
+
+    assert g.translate("ATGGCTTAA") == "MA*"
+    assert g.translate("ATGGCTTAA", stop_at_stop=True) == "MA"
+    assert g.reverse_complement("ATGC") == "GCAT"
+    assert g.reverse_complement("AANNTT") == "AANNTT"
+    assert g.transcribe("ATGC") == "AUGC"
+    assert g.back_transcribe("AUGC") == "ATGC"
+    assert g.kind_of("AUGGCUUAA") == "rna"
+    assert g.kind_of("ATGGCTTAA") == "dna"
+    assert g.kind_of("MEEPQSDPSV") == "protein"
+    assert g.kind_of("") == "unknown"
+    # An unreadable codon must become X, never be dropped: dropping it
+    # shifts every residue after it and the result still looks valid.
+    assert g.translate("ATGNNNTAA") == "MX*"
+    comp = g.composition("GGCCATAT")
+    assert comp["gc_percent"] == 50.0 and comp["length"] == 8
+
+
+def test_an_orf_is_found_on_the_reverse_strand_with_usable_coordinates():
+    """Half a bacterial genome's genes are on the other strand.
+
+    The coordinates are the part that silently goes wrong: a reverse-strand
+    hit reported in its own reading direction cannot be found again in the
+    sequence the user holds. So this plants a gene, finds it, and slices
+    the original sequence with the reported coordinates to prove they
+    point at it.
+    """
+    import random
+
+    from asili import genome as g
+
+    random.seed(7)
+    coding = [c for c, a in g.CODONS.items() if a != "*"]
+    inner = "".join(random.choice(coding) for _ in range(120))
+    gene = "ATG" + inner + "TAA"
+    scaffold = "CCCCCCCCCC" + g.reverse_complement(gene) + "CCCCCCCCCC"
+
+    found = g.orfs(scaffold, min_aa=100)
+    assert found, "the planted gene was not found"
+    o = found[0]
+    assert o["strand"] == "-" and o["length_aa"] == 121
+    assert scaffold[o["start"] - 1 : o["end"]] == g.reverse_complement(gene)
+    assert o["protein"].startswith("M")
+
+    # Noise must not produce ORFs: a stop appears every ~21 random codons.
+    random.seed(1)
+    noise = "".join(random.choice("ACGT") for _ in range(3000))
+    assert not g.orfs(noise, min_aa=200), "found a 200aa ORF in random DNA"
+
+
+def test_fasta_survives_the_state_real_files_arrive_in():
+    """Wrapped, numbered, blank-lined and mixed-case, because that is real."""
+    from asili import genome as g
+
+    messy = ">gene1 a test\nATG GCT\n  123 TAA\n\n>gene2\nAAATTT\n"
+    recs = g.read_fasta(messy)
+    assert [r["id"] for r in recs] == ["gene1", "gene2"]
+    assert recs[0]["sequence"] == "ATGGCTTAA"
+    assert recs[0]["description"] == "a test"
+    assert g.read_fasta(g.write_fasta(recs)) == recs, "round trip lost something"
+    assert g.read_fasta("") == []
+
+
 def test_the_page_script_survives_being_a_python_string():
     """PAGE is a plain string, so Python eats single backslashes in it.
 
