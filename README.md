@@ -464,7 +464,7 @@ line is a command you can run yourself.
 | The metrics are not the untested part | ROC-AUC exactly 1.0 / 0.0 / 0.5 on perfect, inverted and all-tied rankings; EF with its ceiling; a weight-separable decoy set correctly flagged | `test` job, offline |
 
 ```bash
-python3 tests/test_asili.py        # 86 checks, offline, under a second
+python3 tests/test_asili.py        # 87 checks, offline, under a second
 python3 tests/known_answers.py     # the live ones: network + a container runtime
 ```
 

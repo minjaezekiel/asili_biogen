@@ -203,7 +203,10 @@ def human_homology(
         is good news for that target.
 
     """
-    with tempfile.TemporaryDirectory() as tmp:
+    # ignore_cleanup_errors: the container may run as root and leave
+    # files the host user cannot remove. A search that succeeded must
+    # not fail on tidying up afterwards.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         work = Path(tmp)
         (work / "query.fasta").write_text(query_fasta)
         (work / "human.fasta").write_text(human_fasta)
@@ -211,6 +214,12 @@ def human_homology(
         # easy-search does the index-search-convert dance in one call.
         # --min-seq-id filters inside the search, which is much cheaper
         # than returning everything and filtering here.
+        #
+        # Its scratch directory is /tmp inside the container, never the
+        # mounted /work. MMseqs2 runs as root there and creates scratch
+        # subdirectories the host user cannot open, let alone delete, so
+        # scratch on the mount leaves undeletable litter behind on Linux
+        # (macOS hides this: Docker Desktop remaps the ownership).
         out = runner.run(
             [
                 "mmseqs",
@@ -218,7 +227,7 @@ def human_homology(
                 "/work/query.fasta",
                 "/work/human.fasta",
                 "/work/hits.tsv",
-                "/work/tmp",
+                "/tmp/mmseqs",
                 "--min-seq-id",
                 str(min_identity),
                 "-s",

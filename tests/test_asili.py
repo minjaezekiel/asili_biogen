@@ -1362,6 +1362,31 @@ def test_disease_names_resolve_to_proteomes():
     assert sequences.resolve("")[0] is None
 
 
+def test_container_scratch_never_lands_on_the_mounted_directory():
+    """MMseqs2 runs as root; its scratch must not touch the host.
+
+    Real failure, found in CI and invisible on macOS. Scratch was
+    /work/tmp, inside the bind mount, so the container created
+    root-owned subdirectories the host user could not open. The search
+    succeeded and then the temporary-directory cleanup raised
+    PermissionError, failing a run whose science was already finished.
+    Docker Desktop remaps ownership, so it only ever broke on Linux.
+
+    Two defences, both checked here: scratch lives inside the container,
+    and cleanup is told not to raise if something is left behind anyway.
+    """
+    import inspect
+
+    from asili import targets
+
+    src = inspect.getsource(targets.human_homology)
+    assert "/work/tmp" not in src, "mmseqs scratch is back on the bind mount"
+    assert "/tmp/mmseqs" in src, "mmseqs was not given a scratch directory"
+    assert "ignore_cleanup_errors=True" in src, (
+        "a finished search can still fail on tidying up"
+    )
+
+
 def test_translation_and_strands_are_right():
     """Known answers. Everything downstream inherits an error here."""
     from asili import genome as g
