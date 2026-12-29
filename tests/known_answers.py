@@ -295,6 +295,144 @@ def screen_ranks_known_binders_first():
         )
 
 
+#: The genes behind validated TB drugs. The nominator never sees this
+#: list -- it is the answer key, and it is what makes the check a
+#: known-answer test rather than a smoke test.
+TB_DRUG_TARGET_GENES = {
+    "inhA",  # isoniazid, ethionamide
+    "rpoB",  # rifampicin
+    "embB",  # ethambutol
+    "katG",  # activates isoniazid
+    "pncA",  # activates pyrazinamide
+    "gyrA",  # fluoroquinolones
+    "atpE",  # bedaquiline
+    "ddn",  # activates delamanid
+    "alr",  # D-cycloserine
+    "ethA",  # activates ethionamide
+    "rpsL",  # streptomycin
+    "folP1",  # sulfonamides
+    "dfrA",  # antifolates
+    "murA",  # fosfomycin class
+}
+
+
+def target_nomination_finds_known_tb_drug_targets():
+    """Rank the real TB proteome and check where the real drug targets land.
+
+    The honest test of a nominator is whether the targets the world
+    already drugged come out near the top when the nominator is told
+    nothing about them. This fetches the live M. tuberculosis H37Rv
+    reference proteome -- about four thousand proteins -- scores every
+    one of them, and measures the ranking against fourteen genes behind
+    drugs in current clinical use.
+
+    The thresholds are set below the measured values, not at them, so
+    that ordinary drift in UniProt annotation does not turn this red.
+    What it is really guarding is a change that breaks the scorer badly
+    enough to lose the signal altogether.
+    """
+    from asili import enrichment, store, targets
+    from asili.sources import sequences
+
+    with tempfile.TemporaryDirectory() as tmp:
+        con = store.connect(Path(tmp) / "node.db")
+        store.init(con)
+
+        got = sequences.fetch_proteome(con, "tuberculosis", fmt="tsv", db_path=tmp)
+        if not got.get("fetched"):
+            raise SkipTest(got.get("reason", "could not fetch the proteome"))
+        rows = sequences.read_annotation(store.get_blob(con, got["sha256"]).decode())
+        assert len(rows) > 3500, f"only {len(rows)} proteins; UniProt returned a stub?"
+
+        out = targets.nominate(rows)
+        assert out["n_proteins"] == len(rows), "the nominator dropped proteins"
+        assert len(out["targets"]) == len(rows), "the view was truncated"
+
+        labels, ranks = [], []
+        for t in out["targets"]:
+            hit = bool(set(t["genes"].split()) & TB_DRUG_TARGET_GENES)
+            labels.append(1 if hit else 0)
+            if hit:
+                ranks.append(t["rank"])
+        assert len(ranks) >= 12, f"only {len(ranks)} of the answer key was found"
+
+        # enrichment.roc_auc follows the docking convention: lower ranks
+        # better, so the score is negated.
+        auc = enrichment.roc_auc([-t["score"] for t in out["targets"]], labels)
+        median = sorted(ranks)[len(ranks) // 2]
+        in_top_10 = sum(1 for r in ranks if r <= len(rows) * 0.10)
+
+        assert auc > 0.70, f"ROC-AUC {auc} -- the ranking lost its signal"
+        assert median < len(rows) * 0.25, f"median rank {median} of {len(rows)}"
+        assert in_top_10 >= 4, f"only {in_top_10} of {len(ranks)} in the top 10%"
+
+        con.close()
+        return (
+            f"{len(rows)} proteins, ROC-AUC {auc}, median rank {median}, "
+            f"{in_top_10}/{len(ranks)} known targets in the top 10%"
+        )
+
+
+def human_homology_search_runs_and_finds_conserved_enzymes():
+    """MMseqs2 against the human proteome, on proteins with known answers.
+
+    Enolase and thymidylate synthase are textbook cases: both are ~50%
+    identical between M. tuberculosis and human, and thymidylate
+    synthase is the target of human chemotherapy drugs, so a bacterial
+    inhibitor of it has an obvious selectivity problem. A homology
+    search that misses those is not working.
+
+    Deliberately small -- a handful of query sequences against the real
+    human proteome -- because the point is that the search works, not
+    that it scales, and a four-thousand-protein search in CI costs
+    minutes for no extra information.
+    """
+    _require_containers()
+    from asili import store, targets
+    from asili.sources import sequences
+
+    with tempfile.TemporaryDirectory() as tmp:
+        con = store.connect(Path(tmp) / "node.db")
+        store.init(con)
+
+        tb = sequences.fetch_proteome(con, "tuberculosis", fmt="fasta", db_path=tmp)
+        hs = sequences.fetch_proteome(
+            con, "human", fmt="fasta", reviewed=True, db_path=tmp
+        )
+        if not (tb.get("fetched") and hs.get("fetched")):
+            raise SkipTest("could not fetch the sequences")
+
+        # Pull out the two conserved enzymes and one that should be clean.
+        want = {"P9WNL1": "eno", "P9WFR9": "thyA", "P9WGR1": "inhA"}
+        wanted, keep = [], False
+        for line in store.get_blob(con, tb["sha256"]).decode().splitlines():
+            if line.startswith(">"):
+                keep = any(acc in line for acc in want)
+            if keep:
+                wanted.append(line)
+        query = "\n".join(wanted)
+        assert query.count(">") == len(want), f"found {query.count('>')} of the probes"
+
+        found = targets.human_homology(
+            query, store.get_blob(con, hs["sha256"]).decode()
+        )
+        if not found.get("available"):
+            raise SkipTest(found.get("reason", "mmseqs2 unavailable"))
+
+        best = found["best"]
+        for acc, gene in (("P9WNL1", "enolase"), ("P9WFR9", "thymidylate synthase")):
+            assert acc in best, f"{gene} has an obvious human homologue and was missed"
+            assert best[acc]["identity"] >= 0.40, (
+                f"{gene} came back at {best[acc]['identity']}, expected ~0.5"
+            )
+        con.close()
+        return (
+            f"enolase {int(best['P9WNL1']['identity'] * 100)}%, "
+            f"thymidylate synthase {int(best['P9WFR9']['identity'] * 100)}% "
+            f"identical to human, in {found.get('seconds')}s"
+        )
+
+
 def main():
     """Run every known-answer test and exit non-zero if any failed."""
     print("Known-answer tests -- network and containers required\n")
@@ -303,6 +441,13 @@ def main():
     check("receptor stripping", receptor_is_stripped_before_docking)
     check("triclosan docks into InhA", triclosan_docks_into_inha)
     check("screen ranks known binders first", screen_ranks_known_binders_first)
+    check(
+        "nomination finds TB drug targets",
+        target_nomination_finds_known_tb_drug_targets,
+    )
+    check(
+        "human homology search", human_homology_search_runs_and_finds_conserved_enzymes
+    )
 
     for line in _skipped:
         print(f"skipped: {line}")

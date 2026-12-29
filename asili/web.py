@@ -102,7 +102,14 @@ dd{margin:0;}
 .field input{font-size:.9rem;padding:.4rem .5rem;}
 .tool pre{background:#f7f5f0;border:1px solid var(--rule);padding:.6rem;
           overflow:auto;font-size:.8rem;max-height:26rem;}
-#toolbox,#lab,#seq{margin-top:2.5rem;}
+#toolbox,#lab,#seq,#targets{margin-top:2.5rem;}
+table.tgt{font-size:.82rem;}
+table.tgt td,table.tgt th{padding:.3rem .45rem;vertical-align:top;}
+.cmp{text-align:right;font-variant-numeric:tabular-nums;color:var(--mute);
+     font-size:.78rem;}
+th.cmp{writing-mode:vertical-rl;transform:rotate(180deg);white-space:nowrap;
+       font-weight:400;}
+.warnflag{color:var(--accent);font-size:.78rem;}
 textarea{width:100%;font:inherit;font-family:ui-monospace,SFMono-Regular,
          Menlo,monospace;font-size:.85rem;padding:.6rem;border:1px solid
          var(--rule);border-radius:3px;background:#fff;resize:vertical;}
@@ -161,6 +168,23 @@ a{color:var(--accent);}
       plate below 0.5 is rejected rather than reported with a caveat.
       <b onclick="demoPlate()">load an example plate</b></p>
     <div id="labout"></div>
+  </section>
+  <section id="targets">
+    <h2 class="rep-h">Find targets in a pathogen</h2>
+    <p class="spin">Name an organism &mdash; or just the disease. Every
+      protein it makes is ranked as a drug target, with each part of the
+      score shown so you can disagree with it. The first run downloads a
+      proteome and takes a minute or two; after that it is on your disk.</p>
+    <div class="search">
+      <input id="organism" placeholder="typhoid, TB, malaria, cholera, MRSA&hellip;"
+             autocomplete="off">
+      <button onclick="nominate()">Rank targets</button>
+    </div>
+    <p class="hint">
+      <label><input type="checkbox" id="homology" checked> also search the
+      human proteome for look-alikes (needs Docker; this is the part that
+      predicts toxicity)</label></p>
+    <div id="tgtout"></div>
   </section>
   <section id="seq">
     <h2 class="rep-h">Read a sequence</h2>
@@ -238,6 +262,13 @@ function fromHash() {
   else if (h.get('ask')) { askThis(h.get('ask')); }
   else if (h.get('demo') === 'plate') { demoPlate(); }
   else if (h.get('demo') === 'seq') { demoSeq(); }
+  else if (h.get('target')) {
+    document.getElementById('organism').value = h.get('target');
+    if (h.get('homology') === 'off') {
+      document.getElementById('homology').checked = false;
+    }
+    nominate();
+  }
   else if (h.get('demo') === 'orf') { demoSeq().then(orfSeq); }
   else if (h.get('q')) { q.value = h.get('q'); search(); }
 }
@@ -973,6 +1004,111 @@ function demoSeq() {
     '>Rv1484 inhA M. tuberculosis enoyl-ACP reductase (first 480 bases)\\n'
     + INHA_START;
   return readSeq();
+}
+
+// ------------------------------------------------------------ targets
+//
+// The question a scientist starts from: of the four thousand things
+// this pathogen makes, which are worth attacking? Everything downstream
+// -- structures, docking, screening -- already worked on any organism;
+// this is what feeds it.
+//
+// The table shows every protein, never a shortlist, and every component
+// of every score. A total with no breakdown is an oracle, and the one
+// thing this project refuses to be is an oracle.
+
+let lastTargets = null;
+
+async function nominate() {
+  const el = document.getElementById('tgtout');
+  const organism = document.getElementById('organism').value.trim();
+  if (!organism) {
+    el.innerHTML = '<p class="spin">Name an organism or a disease.</p>';
+    return;
+  }
+  const homology = document.getElementById('homology').checked;
+  busyIn(el, homology
+    ? `Fetching the ${organism} proteome and searching the human one`
+    : `Fetching and ranking the ${organism} proteome`);
+  const t0 = Date.now();
+  const r = await call('nominate_targets', {
+    organism, check_human_homology: homology});
+  if (failed(r)) { el.innerHTML = ''; return showError(r); }
+  if (!r.fetched && r.reason) {
+    el.innerHTML = `<div class="card err"><h3>Not found</h3>`
+      + `<p>${esc(r.reason)}</p>`
+      + (r.known ? `<p>Known here: ${r.known.map(esc).join(', ')}. `
+          + `Any UniProt proteome id works too.</p>` : '')
+      + `</div>`;
+    return;
+  }
+  lastTargets = r;
+  renderTargets(r, ((Date.now() - t0) / 1000).toFixed(0));
+}
+
+function renderTargets(r, secs) {
+  const el = document.getElementById('tgtout');
+  const s = r.summary || {};
+  const keys = Object.keys(r.weights || {});
+
+  const head = `<tr><th>#</th><th>Protein</th><th>Score</th>`
+    + keys.map(k => `<th class="cmp">${esc(k.replace(/_/g, ' '))}</th>`).join('')
+    + `</tr>`;
+  // Draw a window, say so, and let the reader page through. The whole
+  // ranking is in the response -- this is a rendering limit, not a
+  // filter, and the wording has to make that difference obvious.
+  const SHOW = 60;
+  const body = r.targets.slice(0, SHOW).map(t => {
+    const gene = (t.genes || '').split(' ')[0] || t.accession;
+    const flag = t.flags && t.flags.length
+      ? `<br><span class="warnflag">${esc(t.flags[0])}</span>` : '';
+    return `<tr><td>${t.rank}</td>`
+      + `<td><b>${esc(gene)}</b> <span class="tdesc">${esc(t.accession)}</span><br>`
+      + `<span class="tdesc">${esc((t.protein || '').slice(0, 70))}</span>${flag}</td>`
+      + `<td><b>${t.score}</b></td>`
+      + keys.map(k => `<td class="cmp">${(t.components || {})[k] || ''}</td>`).join('')
+      + `</tr>`;
+  }).join('');
+
+  el.innerHTML = `<div class="card"><h3>${esc(r.organism || '')} `
+    + `<span class="tier C" title="Computational prediction, no `
+    + `experimental evidence">C</span></h3>`
+    + `<p class="spin">${r.n_proteins} proteins ranked in ${secs}s &middot; `
+    + `${s.n_enzymes} enzymes &middot; ${s.n_with_structure} with a structure`
+    + (s.homology_searched
+        ? ` &middot; <b>${s.n_with_human_homologue}</b> have a human look-alike`
+        : ` &middot; human homology <b>not searched</b>`)
+    + `</p>`
+    + (r.human_homology_unavailable
+        ? `<p class="spin"><b>Homology unknown:</b> `
+          // A pinned image digest is 71 characters of hex and tells a
+          // reader nothing. Keep the sentence, drop the digest.
+          + `${esc(r.human_homology_unavailable.replace(/@sha256:[0-9a-f]+/g, ''))} `
+          + `Proteins are not being `
+          + `treated as human-free &mdash; they are being treated as `
+          + `unchecked, which is the safe direction.</p>` : '')
+    + `<table class="tgt"><thead>${head}</thead><tbody>${body}</tbody></table>`
+    + `<p class="spin">Showing the first ${Math.min(SHOW, r.n_proteins)} rows of `
+    + `${r.n_proteins}. The rest were <b>not</b> filtered out &mdash; the whole `
+    + `ranking is in the response, and <code>nominate_targets</code> returns `
+    + `all of it to the CLI and to an agent.</p></div>`
+    + `<div class="card err"><h3>How much to trust this</h3>`
+    + `<p>${esc(r.ceiling)}</p></div>`
+    + `<div class="search">`
+    + `<button onclick="askTargets()">Ask the AI about these</button></div>`;
+}
+
+function askTargets() {
+  if (!lastTargets) return;
+  const top = lastTargets.targets.slice(0, 15)
+    .map(t => `${(t.genes || '').split(' ')[0] || t.accession} (score ${t.score}`
+      + (t.human_homologue
+          ? `, ${Math.round(t.human_homologue.identity * 100)}% human-like)` : ')'))
+    .join('; ');
+  askThis(`I ranked the ${lastTargets.organism} proteome for drug targets. `
+    + `The top of the list is: ${top}. Which of these would you pursue and `
+    + `why? Say plainly what evidence is missing before any of them should `
+    + `be taken to a laboratory.`);
 }
 
 fromHash();  // last: everything it touches is defined by here

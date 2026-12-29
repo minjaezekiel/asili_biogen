@@ -99,7 +99,7 @@ asili evidence                     # the ladder
 asili explain 7                    # full provenance for one claim
 ```
 
-## A tour in seven pictures
+## A tour in eight pictures
 
 Every picture below is a screenshot of this software running, taken from a
 real node with the shipped seed data and a model running locally. Nothing
@@ -173,7 +173,51 @@ No plate reader? The link below loads an example one.
 
 > `http://localhost:8787/#demo=plate`
 
-### 5. Read a sequence
+### 5. Turn a pathogen into a ranked list of targets
+
+![The M. tuberculosis proteome ranked, every score component shown](docs/images/7-targets.png)
+
+Type a disease. Every protein the organism makes is ranked as a drug
+target, with **each component of each score in its own column**, because
+a total with no breakdown is an oracle and this is not meant to be one.
+Disagree with the weighting and sort on whichever column you trust.
+
+Measured against the 14 genes behind drugs in current clinical use for
+TB — inhA, rpoB, katG, pncA, embB, gyrA, atpE and the rest, none of which
+the scorer is told about:
+
+| | |
+|---|---|
+| ROC-AUC | 0.80 |
+| Median rank of known targets | 387 of 3,997 — random would be 1,998 |
+| In the top 10% | 7 of 14, where chance gives 1.4 |
+| **In the top 1%** | **0 of 14** |
+
+That last row is why the grey box in the screenshot exists. This sorts a
+proteome into roughly-promising and roughly-not; it does not pick
+winners, and reading the first forty rows gains you nothing over reading
+the first four hundred.
+
+The screenshot also shows the thing most demos hide. The human-homology
+search needs a container runtime, and on that run Docker was not
+answering — so the node says **"Homology unknown … they are being treated
+as unchecked, which is the safe direction"** rather than quietly scoring
+every protein as though it had no human counterpart. Wrong in the safe
+direction, and loud about it.
+
+When it does run (a real MMseqs2 search against 20,414 human proteins,
+~20 seconds, checked by CI) it finds enolase at 53% identity to human
+enolase and thymidylate synthase at 50% — both textbook selectivity
+hazards. It also drops `rpsL` to rank 3,687 for being 46% human-like.
+`rpsL` is the streptomycin target. Streptomycin works anyway, because
+aminoglycoside selectivity comes from 16S rRNA rather than the protein.
+So the heuristic is confidently wrong about one of the fourteen, for a
+reason no annotation could have told it — which is exactly why it reports
+a homology hit as a question rather than a veto.
+
+> `http://localhost:8787/#target=tuberculosis`
+
+### 6. Read a sequence
 
 ![The inhA gene read in the browser, with three reading frames found](docs/images/6-sequence.png)
 
@@ -193,7 +237,7 @@ does on every `C`-tier claim.
 
 > `http://localhost:8787/#demo=orf`
 
-### 6. Every tool, not the ones somebody made a button for
+### 7. Every tool, not the ones somebody made a button for
 
 ![The full tool list grouped by policy tier](docs/images/4-tools.png)
 
@@ -207,7 +251,7 @@ tomorrow appears here on its own. An interface that shows whichever
 features somebody remembered to expose is the same failure as a screen
 that shows only its top ten hits.
 
-### 7. A report you can print
+### 8. A report you can print
 
 ![A printable dossier with a Print or save as PDF button](docs/images/5-report.png)
 
@@ -342,7 +386,7 @@ makes the rest credible. → [01-scope.md](docs/01-scope.md)
 Every row here is a tool you can run right now, from the browser, the
 command line, or an AI agent over MCP. There are 24 of them and the web
 interface lists all 24 with their arguments — see
-[the tour](#a-tour-in-seven-pictures).
+[the tour](#a-tour-in-eight-pictures).
 
 | | Input | Output |
 |---|---|---|
@@ -358,6 +402,9 @@ interface lists all 24 with their arguments — see
 | **Bench results in** | A plate-reader CSV | QC verdict (Z′, control overlap, solvent activity, edge effect) — bad plates **rejected**, not caveated |
 | **Dose response** | Concentrations + readings | IC50 with Hill slope and fit quality, or a bound when the data don't reach 50% |
 | **Calibration** | The node's own results | Its measured hit rate, stated with *n* and what it does not cover |
+| **Target finding** | A pathogen name, or a disease name | **Every** protein ranked as a drug target, each score component shown, human look-alikes flagged |
+| **Sequence** | DNA, RNA or protein, FASTA or raw | Kind, length, GC content, reading frames in six frames, translation |
+| **Proteome mirror** | An organism | UniProt's reference proteome, cached by content hash and then usable offline |
 | **Reports** | Anything above | A printable document with **vector charts** — dose–response curves, rankings, ROC, plate heatmaps — that an AI writes and you print to PDF |
 
 Run `asili ask "what can this node run?"` — `node_capability` reports which
@@ -371,28 +418,27 @@ the part that is not written. It is listed here, next to what is built,
 because a plan printed in the present tense is how open-source projects
 start lying to the people who rely on them.
 
-**There is no sequence code in this repository at all.** Not a genome
-mirror, not a FASTA reader, not a viewer. `grep -ri "fasta\|genome" asili/`
-returns nothing. So, specifically:
+Sequence is now partly built — reading, translating, finding reading
+frames, mirroring a proteome, and ranking every protein in it as a
+target. What is still absent:
 
 | | What it would take | Status |
 |---|---|---|
 | **See a DNA or RNA strand** | A sequence store, a FASTA/GenBank reader, and a browser view that draws bases, genes and reading frames | **not started** |
 | **RNA secondary structure** | A folding engine (ViennaRNA) invoked as a container, like Vina is | **not started** |
-| **Target finding** | A pathogen genome in, essential and druggable genes out — annotation, orthology, essentiality | **not started** |
+| **Essentiality evidence** | TnSeq or knockout data per organism, to replace the strongest missing component of target nomination | **not started** — you can supply your own |
+| **Alignment and homology beyond human** | Orthology across pathogens, annotation transfer, phylogenetics | **not started** |
 | **Phage matching** | A phage genome mirror and host-range matching against a clinical isolate | **not started** |
 | **CRISPR design** | Guide scoring and off-target search against a reference genome | **not started** |
 | **Epitope design** | Proteome scanning against population HLA frequencies | **not started** |
 | **Genome mirrors** | GenBank/RefSeq at local-disk speed on a national node | **not started** |
 
-What *does* exist on the structural side is proteins: `get_structure`
-fetches a real structure from AlphaFold DB or the PDB by accession, caches
-it, and `binding_site` and `dock_compound` work on it. That is the
-3D-structure half of "See". The sequence half is absent.
-
-If you came here for the DNA and RNA, that is the honest answer, and
-[07-roadmap.md](docs/07-roadmap.md) is where the plan for it lives. It is
-also the single largest thing a contributor could pick up.
+The largest single gap is **essentiality**. It is the heaviest-weighted
+component in target nomination and the only one with no default source:
+knowing a gene cannot be deleted is the strongest evidence that hitting
+it will kill the organism. You can pass your own data to
+`nominate_targets`; there is no public mirror behind it yet. That is the
+most valuable thing a contributor could add.
 
 Plants are the richest starting point, not a restriction: `add_compound`
 registers any molecule — synthetic, semi-synthetic, or an approved medicine —
@@ -412,10 +458,13 @@ line is a command you can run yourself.
 | Chemistry is real when RDKit is there | Aspirin's molecular weight, catechol caught by the PAINS filter | `extras` job |
 | Docking works end to end | InhA (`4R9S`) fetched live from RCSB, box auto-centred on the bound **NAD** cofactor, triclosan docked in a pinned container, 9 ranked poses, best **−7.4 kcal/mol**, returned at evidence tier **C** with its ceiling text attached | `known-answers` job |
 | Screening ranks, and loses nothing | A library screened against InhA: receptor converted once, every molecule accounted for, a deliberately broken SMILES recorded as a failure rather than dropped, results ranked best-first, literature binders in the better half | `known-answers` job |
+| Target nomination beats chance | The live *M. tuberculosis* proteome (3,997 proteins) ranked against the 14 genes behind drugs in clinical use, which the scorer never sees: **ROC-AUC 0.80**, median rank 387, 5–7 of 14 in the top 10% where chance gives 1.4 | `known-answers` job |
+| Human homology is a real search | MMseqs2 against 20,414 reviewed human proteins finds *M. tuberculosis* enolase at **53%** identity to human enolase and thymidylate synthase at **50%** — both known selectivity hazards | `known-answers` job |
+| Genetic code is correct | `inhA` translates to `MTGLLDGKRILVSGIITDSSIAFHIARVAQEQ…`, the real InhA N-terminus; a planted reverse-strand gene is found with coordinates that index back into the original sequence; 3 kb of random DNA yields no 200-residue ORF | `test` job, offline |
 | The metrics are not the untested part | ROC-AUC exactly 1.0 / 0.0 / 0.5 on perfect, inverted and all-tied rankings; EF with its ceiling; a weight-separable decoy set correctly flagged | `test` job, offline |
 
 ```bash
-python3 tests/test_asili.py        # 77 checks, offline, under a second
+python3 tests/test_asili.py        # 86 checks, offline, under a second
 python3 tests/known_answers.py     # the live ones: network + a container runtime
 ```
 

@@ -23,6 +23,8 @@ from . import enrichment as _enrichment
 from . import genome as _genome
 from . import report as _report
 from . import screen as _screen
+from . import targets as _targets
+from .sources import sequences as _sequences
 
 # --- the tool catalogue ------------------------------------------------------
 # name -> (function, policy, one-line description for an AI client)
@@ -1783,6 +1785,119 @@ def translate_sequence(con, sequence: str, codon_usage: bool = False) -> dict:
     }
     if codon_usage:
         out["codon_usage"] = _genome.codon_usage(seq)
+    return out
+
+
+@tool(
+    "discover",
+    "Download an organism's reference proteome from UniProt and cache it. "
+    "Accepts a proteome id, an organism name, or a disease name.",
+)
+def fetch_proteome(con, organism: str, fmt: str = "tsv", limit: int = 0) -> dict:
+    """Mirror a proteome onto this node.
+
+    The first step of target nomination, and the step that makes the rest
+    work offline: once a proteome is here it is addressed by content hash
+    and never fetched again.
+
+    Args:
+        con: an open connection.
+        organism: "typhoid", "M. tuberculosis", "UP000001584" -- all work.
+        fmt: "tsv" for annotation, "fasta" for sequence.
+        limit: stop after this many entries, 0 for all.
+
+    Returns:
+        What was fetched, how many entries, and the content hash.
+
+    """
+    return _sequences.fetch_proteome(con, organism, fmt=fmt, limit=limit)
+
+
+@tool(
+    "analyse",
+    "Rank EVERY protein in a pathogen's proteome as a drug target, with "
+    "each component of the score shown. Never returns a shortlist.",
+)
+def nominate_targets(
+    con,
+    organism: str,
+    check_human_homology: bool = True,
+    essential_genes: list[str] = None,
+    top: int = 0,
+) -> dict:
+    """Proteome in, every protein ranked as a target, nothing filtered out.
+
+    The missing join in this platform: downstream of here, docking and
+    screening already work on any organism; upstream, genome.py can read
+    sequence. This is the question in between.
+
+    Human homology is the component worth having. It is a real MMseqs2
+    search against the human reference proteome, not an annotation
+    lookup, and a close human homologue is the most reliable early
+    predictor that a drug will be toxic. It needs a container runtime and
+    a 12 MB download; without one, homology is reported as **unknown**
+    rather than assumed absent, because assuming absent is the dangerous
+    direction to be wrong in.
+
+    Args:
+        con: an open connection.
+        organism: proteome id, organism name, or disease name.
+        check_human_homology: run the MMseqs2 search.
+        essential_genes: accessions or gene names your own experiments
+            found essential. This is the strongest component in the
+            score and the only other one that is real data.
+        top: return only this many rows. 0, the default, returns every
+            protein -- which is the point. Use it only when a client
+            genuinely cannot hold the whole proteome, and note that the
+            summary still describes all of them.
+
+    Returns:
+        Every protein, ranked, with components, flags, and a ceiling.
+
+    """
+    tsv = _sequences.fetch_proteome(con, organism, fmt="tsv")
+    if not tsv.get("fetched"):
+        return tsv
+    rows = _sequences.read_annotation(store.get_blob(con, tsv["sha256"]).decode())
+    if not rows:
+        return {"ran": False, "reason": "the proteome came back empty"}
+
+    homology = None
+    homology_note = None
+    if check_human_homology:
+        pf = _sequences.fetch_proteome(con, organism, fmt="fasta")
+        # Reviewed only: 20,000 canonical human proteins instead of the
+        # 263,000 entries the unfiltered proteome returns, which are
+        # mostly isoforms and predictions. Thirteen times smaller and a
+        # better comparison set.
+        hf = _sequences.fetch_proteome(con, "human", fmt="fasta", reviewed=True)
+        if pf.get("fetched") and hf.get("fetched"):
+            found = _targets.human_homology(
+                store.get_blob(con, pf["sha256"]).decode(),
+                store.get_blob(con, hf["sha256"]).decode(),
+            )
+            if found.get("available"):
+                homology = found["best"]
+            else:
+                homology_note = found.get("reason") or found.get("hint")
+        else:
+            homology_note = "could not fetch the sequences the search needs"
+
+    out = _targets.nominate(
+        rows, homology=homology, essential=set(essential_genes or [])
+    )
+    out["organism"] = tsv.get("organism")
+    out["proteome"] = tsv.get("proteome")
+    if homology_note:
+        out["human_homology_unavailable"] = homology_note
+    if top:
+        out["targets"] = out["targets"][: int(top)]
+        out["truncated_to"] = int(top)
+        out["truncation_warning"] = (
+            f"You asked for {top} of {out['n_proteins']} proteins. The rest "
+            f"were not filtered on quality -- they are simply not in this "
+            f"response. Call again with top=0 for all of them."
+        )
     return out
 
 

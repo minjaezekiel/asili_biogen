@@ -1205,6 +1205,163 @@ def test_the_page_reads_keys_the_tools_actually_return(con):
         assert wrong not in web.PAGE, f"the page reads {wrong}, which is never set"
 
 
+def _tb_rows():
+    """Two real M. tuberculosis proteins: a good target and a poor one."""
+    return [
+        {
+            "accession": "P9WGR1",
+            "name": "INHA_MYCTU",
+            "protein": "Enoyl-[acyl-carrier-protein] reductase [NADH]",
+            "genes": "inhA Rv1484",
+            "length": 269,
+            "ec": "1.3.1.9",
+            "location": "",
+            "transmem": "",
+            "function": "FUNCTION: Catalyzes the NADH-dependent reduction...",
+            "existence": "Evidence at protein level",
+            "pdb": "4R9S;",
+            "alphafold": "P9WGR1;",
+        },
+        {
+            "accession": "P9WZZZ",
+            "name": "Y9999_MYCTU",
+            "protein": "Uncharacterized protein",
+            "genes": "Rv9999",
+            "length": 58,
+            "ec": "",
+            "location": "",
+            "transmem": "",
+            "function": "",
+            "existence": "Predicted",
+            "pdb": "",
+            "alphafold": "",
+        },
+    ]
+
+
+def test_target_nomination_ranks_and_shows_its_working():
+    """A score with no breakdown is an oracle, and this must not be one."""
+    from asili import targets
+
+    out = targets.nominate(_tb_rows())
+    assert out["n_proteins"] == 2
+    best, worst = out["targets"]
+    assert best["accession"] == "P9WGR1" and best["rank"] == 1
+    assert worst["accession"] == "P9WZZZ" and worst["rank"] == 2
+
+    # The total must be reproducible by hand from the components.
+    assert abs(sum(best["components"].values()) - best["score"]) < 1e-9
+    assert best["components"]["enzyme"] > 0
+    assert best["components"]["has_structure"] > 0
+    assert worst["components"]["characterised"] == 0
+    assert worst["components"]["tractable_size"] == 0, "58 residues is not tractable"
+
+    # Predictions are predictions, and the ceiling travels with them.
+    assert best["evidence"] == "C" and out["evidence"] == "C"
+    assert "heuristic" in out["ceiling"] and "not a probability" in out["rank_meaning"]
+
+
+def test_unmeasured_homology_is_unknown_not_absent():
+    """The dangerous default is scoring an unsearched protein as human-free.
+
+    A target with a close human homologue is the commonest way an
+    antibacterial becomes a toxicity finding. If the search did not run,
+    the honest score is "we do not know", and the result must say which
+    evidence is missing rather than quietly award the points.
+    """
+    from asili import targets
+
+    unsearched = targets.nominate(_tb_rows())
+    assert unsearched["summary"]["homology_searched"] is False
+    for t in unsearched["targets"]:
+        assert t["components"]["not_human_like"] == 0.0
+        assert "human homology" in t["missing_evidence"]
+        assert "essentiality" in t["missing_evidence"]
+
+    # Searched and clean: the protein earns the points.
+    clean = targets.nominate(_tb_rows(), homology={})
+    assert clean["targets"][0]["components"]["not_human_like"] > 0
+    assert "human homology" not in clean["targets"][0]["missing_evidence"]
+
+    # Searched and close to a human protein: points withheld and flagged.
+    close = targets.nominate(
+        _tb_rows(),
+        homology={
+            "P9WGR1": {
+                "human_hit": "Q9NWU1",
+                "identity": 0.62,
+                "alignment_length": 240,
+                "evalue": 1e-40,
+            }
+        },
+    )
+    hit = next(t for t in close["targets"] if t["accession"] == "P9WGR1")
+    assert hit["components"]["not_human_like"] == 0.0
+    assert any("identical to human" in f for f in hit["flags"]), hit["flags"]
+
+
+def test_essentiality_is_used_when_supplied_and_by_gene_name():
+    """Real experimental data outweighs every inferred component."""
+    from asili import targets
+
+    out = targets.nominate(_tb_rows(), essential={"inhA"})
+    hit = next(t for t in out["targets"] if t["accession"] == "P9WGR1")
+    assert hit["essential"] is True
+    assert hit["components"]["essential"] == targets.WEIGHTS["essential"]
+    assert "essentiality" not in hit["missing_evidence"]
+
+    # And a protein measured as dispensable is flagged, not merely scored.
+    out = targets.nominate(_tb_rows(), non_essential={"P9WGR1"})
+    hit = next(t for t in out["targets"] if t["accession"] == "P9WGR1")
+    assert hit["essential"] is False
+    assert any("non-essential" in f for f in hit["flags"])
+
+
+def test_nomination_returns_the_whole_proteome():
+    """The one rule: never hand back a shortlist.
+
+    A shortlist of ten discards the rest on a heuristic nobody validated,
+    and the discarded ones are exactly where a surprising drug comes from.
+    """
+    from asili import targets
+
+    rows = _tb_rows() * 60
+    for i, r in enumerate(rows):
+        r = dict(r)
+        r["accession"] = f"ACC{i:04d}"
+        rows[i] = r
+    out = targets.nominate(rows)
+    assert out["n_proteins"] == 120
+    assert len(out["targets"]) == 120, "the view was truncated"
+    assert [t["rank"] for t in out["targets"]] == list(range(1, 121))
+
+
+def test_disease_names_resolve_to_proteomes():
+    """A clinician names the disease, not the organism.
+
+    "typhoid" returning nothing is the bug that started this: a tool that
+    only answers to a binomial is a tool for people who already know the
+    answer.
+    """
+    from asili.sources import sequences
+
+    for query, expect in [
+        ("typhoid", "UP000000541"),
+        ("TB", "UP000001584"),
+        ("M. tuberculosis", "UP000001584"),
+        ("tuberculosis", "UP000001584"),
+        ("malaria", "UP000001450"),
+        ("cholera", "UP000000584"),
+        ("staph aureus", "UP000008816"),
+        ("UP000001584", "UP000001584"),
+    ]:
+        pid, _label = sequences.resolve(query)
+        assert pid == expect, f"{query!r} resolved to {pid}"
+
+    assert sequences.resolve("not an organism")[0] is None
+    assert sequences.resolve("")[0] is None
+
+
 def test_translation_and_strands_are_right():
     """Known answers. Everything downstream inherits an error here."""
     from asili import genome as g
