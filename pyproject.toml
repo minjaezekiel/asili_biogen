@@ -5,16 +5,47 @@ build-backend = "hatchling.build"
 [project]
 name = "asili"
 version = "0.1.0"
-description = "Open drug-discovery infrastructure: pathogen genomics, docking, and medicinal-plant chemistry"
+description = "Open drug discovery you can run offline: read a genome, rank druggable targets, dock a library, and keep predictions labelled as predictions"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
-keywords = ["bioinformatics", "drug-discovery", "ethnobotany", "natural-products", "docking", "mcp", "africa", "global-health"]
+keywords = [
+  "bioinformatics",
+  "drug-discovery",
+  "computational-biology",
+  "genomics",
+  "proteomics",
+  "molecular-docking",
+  "virtual-screening",
+  "cheminformatics",
+  "target-identification",
+  "autodock-vina",
+  "uniprot",
+  "antimicrobial-resistance",
+  "mcp",
+  "model-context-protocol",
+  "llm-agent",
+  "reproducible-research",
+  "ethnobotany",
+  "natural-products",
+  "africa",
+  "global-health",
+]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Science/Research",
+  "Intended Audience :: Healthcare Industry",
   "Topic :: Scientific/Engineering :: Bio-Informatics",
+  "Topic :: Scientific/Engineering :: Chemistry",
+  "Topic :: Scientific/Engineering :: Medical Science Apps.",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
   "License :: OSI Approved :: Apache Software License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
 ]
 # ponytail: one dependency. The seed data is YAML because ethnobotanists review
 # it by pull request, and JSON is hostile to that. Everything else is stdlib.
@@ -37,6 +68,8 @@ all = ["mcp>=1.2", "rdkit>=2024.3", "meeko>=0.6", "gemmi>=0.6"]
 Homepage = "https://github.com/minjaezekiel/asili_biogen"
 Repository = "https://github.com/minjaezekiel/asili_biogen"
 Issues = "https://github.com/minjaezekiel/asili_biogen/issues"
+Documentation = "https://github.com/minjaezekiel/asili_biogen/tree/main/docs"
+Changelog = "https://github.com/minjaezekiel/asili_biogen/releases"
 
 [project.scripts]
 asili = "asili.cli:main"

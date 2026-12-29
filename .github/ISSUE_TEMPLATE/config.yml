@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: How to contribute
+    url: https://github.com/minjaezekiel/asili_biogen/blob/main/CONTRIBUTING.md
+    about: Run the tests, where code goes, and the three rules that are not style preferences.
+  - name: What is in scope
+    url: https://github.com/minjaezekiel/asili_biogen/blob/main/docs/08-governance.md
+    about: Read this before proposing work on pathogens. Some things are permanently out of scope.

@@ -3,17 +3,30 @@ title: "Asili Biogen"
 message: "If you use this software, please cite it."
 type: software
 abstract: >-
-  Open drug-discovery infrastructure for African pathogens and medicinal
-  plants: offline-first data nodes, reproducible pipelines, an evidence ladder
-  that keeps predictions labelled as predictions, and an MCP server so an AI
-  agent can run a discovery campaign under human governance.
+  Open-source drug-discovery infrastructure that runs offline: read a genome,
+  rank druggable targets across a pathogen's proteome, dock compound libraries,
+  and keep every prediction labelled as a prediction on an evidence ladder.
+  Includes a Model Context Protocol server so an AI agent can run a discovery
+  campaign under human governance, and a curated medicinal-plant dataset.
 authors:
   - name: "Asili Biogen contributors"
 license: Apache-2.0
-repository-code: "https://github.com/asili-biogen/asili"
+version: "0.1.0"
+repository-code: "https://github.com/minjaezekiel/asili_biogen"
+url: "https://github.com/minjaezekiel/asili_biogen"
 keywords:
   - bioinformatics
   - drug discovery
+  - computational biology
+  - genomics
+  - proteomics
+  - molecular docking
+  - virtual screening
+  - cheminformatics
+  - target identification
+  - antimicrobial resistance
+  - model context protocol
+  - reproducible research
   - ethnobotany
   - natural products
-  - Africa
+  - global health

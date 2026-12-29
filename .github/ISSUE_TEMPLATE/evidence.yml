@@ -1,0 +1,41 @@
+name: Contribute evidence
+description: A plant record, a pathogen, a structure, essentiality data, or a bench result.
+labels: ["data"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Measured evidence is worth more than code here. The largest single
+        gap is gene essentiality: it carries the heaviest weight in target
+        scoring and currently scores zero for everything unless a user
+        supplies their own list.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind
+      options:
+        - Gene essentiality data (transposon screen, CRISPRi, curated list)
+        - A medicinal plant record
+        - A pathogen or proteome worth mirroring
+        - A measured bench result (IC50, MIC, assay plate)
+        - A protein structure or binding site
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: source
+    attributes:
+      label: Where it comes from
+      description: >-
+        A citation, an accession, a dataset URL, or the protocol you ran.
+        Anything that cannot be traced to a source cannot be merged, because
+        the evidence ladder is the whole point.
+    validations:
+      required: true
+  - type: input
+    id: licence
+    attributes:
+      label: Licence
+      description: Can it be redistributed? Under what terms?
+    validations:
+      required: true

@@ -1,5 +1,10 @@
 # Asili Biogen
 
+[![CI](https://github.com/minjaezekiel/asili_biogen/actions/workflows/ci.yml/badge.svg)](https://github.com/minjaezekiel/asili_biogen/actions/workflows/ci.yml)
+[![Licence: Apache 2.0](https://img.shields.io/badge/licence-Apache%202.0-blue.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
+[![Dependencies: 1](https://img.shields.io/badge/dependencies-1-brightgreen.svg)](pyproject.toml)
+
 *From the DNA of every living thing to medicines from trees and herbs.*
 
 An open, AI-driven drug-discovery platform for **any researcher, anywhere, on

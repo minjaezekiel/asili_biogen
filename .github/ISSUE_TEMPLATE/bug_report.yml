@@ -1,0 +1,32 @@
+name: Something is wrong
+description: A wrong answer, a crash, or a tool that will not run.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A wrong number matters more here than a crash. A crash is loud; a
+        plausible affinity computed from a mis-parsed receptor is not.
+  - type: textarea
+    id: what
+    attributes:
+      label: What you ran
+      description: The command, the tool call, or the page you clicked. Paste it.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected, and what you got
+      description: If you know the right answer, say what it is and where it comes from.
+    validations:
+      required: true
+  - type: textarea
+    id: env
+    attributes:
+      label: Environment
+      description: "Output of `asili doctor`, or: OS, Python version, and whether Docker/Podman/Apptainer is installed."
+      render: shell
+    validations:
+      required: true
